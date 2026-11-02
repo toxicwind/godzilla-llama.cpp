@@ -443,7 +443,10 @@ extern "C" {
         // Windows tree's enum so GGUFs stay compatible across machines.
         GGML_TYPE_IQ2_BN  = 60,
         GGML_TYPE_Q8_K64  = 61,
-        GGML_TYPE_COUNT   = 62,
+        GGML_TYPE_TURBO2_0 = 63,
+        GGML_TYPE_TURBO3_0 = 64,
+        GGML_TYPE_TURBO4_0 = 65,
+        GGML_TYPE_COUNT   = 66,
     };
 
     // precision

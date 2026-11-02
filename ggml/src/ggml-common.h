@@ -255,6 +255,31 @@ typedef struct {
 } block_iq2_bn;
 static_assert(sizeof(block_iq2_bn) == QK_IQ2BN / 4, "wrong iq2_bn block size/padding");
 
+// TurboQuant blocks (TriAttention): block_size 32 (turbo2/turbo3) and 64
+// (turbo4). Byte layouts pinned by src/llama-triattention.cpp comment:
+// bytes per 128 elements — turbo2=10, turbo3=14, turbo4=68.
+#define QK_TURBO2 32
+#define QK_TURBO3 32
+#define QK_TURBO4 64
+typedef struct {
+    uint8_t qs[QK_TURBO2 / 4]; // 2-bit indices into TURBO_CENTROIDS_2BIT
+    ggml_half norm;            // scale (consumer: __half2float(x->norm))
+} block_turbo2_0;
+static_assert(sizeof(block_turbo2_0) == 10, "wrong turbo2_0 block size");
+
+typedef struct {
+    uint8_t qs[QK_TURBO3 / 4];    // 2-bit low indices
+    uint8_t signs[QK_TURBO3 / 8]; // 1-bit high sign (3-bit effective index)
+    ggml_half norm;               // scale
+} block_turbo3_0;
+static_assert(sizeof(block_turbo3_0) == 14, "wrong turbo3_0 block size");
+
+typedef struct {
+    uint8_t qs[QK_TURBO4 / 2]; // 4-bit indices into TURBO_CENTROIDS_4BIT
+    ggml_half norm;            // scale
+} block_turbo4_0;
+static_assert(sizeof(block_turbo4_0) == 34, "wrong turbo4_0 block size");
+
 #define QK5_0 32
 typedef struct {
     ggml_half d;           // delta
