@@ -828,7 +828,7 @@ def _validate_geo(tcs, content):
 
 # ---- Test 5: EV fleet expansion — stock → security → property → video ----
 # Inspired by: multi-step business analysis combining finance, cybersecurity,
-#              real estate and educational content.
+#              real Pens and educational content.
 # Anonymized: Tesla → Voltara (VLTR), Rivian → Rivex (RVXN),
 #             Trenton → Halverton
 
