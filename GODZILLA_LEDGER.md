@@ -48,3 +48,11 @@ Integrated claims from GODZILLA_INTEGRATION_PLAN.md:
 - Files: common/kv-mean-center.{cpp,h}, tools/kv-mean-center/, docs/kv-mean-center.md, tests/test-kv-mean-center.cpp + hooks in include/llama.h, src/llama-{context,graph,kv-cache}.{cpp,h}, common/{arg,common,speculative}.{cpp,h}, CMakeLists x3
 - Build: CPU touched-TU build rc=0 (command above); objects: llama-kv-cache.cpp.o, llama-context.cpp.o, llama-graph.cpp.o, kv-mean-center.cpp.o (common+tool), arg.cpp.o, common.cpp.o, speculative.cpp.o, test-kv-mean-center.cpp.o. Full link blocked by pre-existing HEAD model breaks (lfm2moe etc.), not this change.
 - Adaptations: attn_rot_k (gz bool) vs n_rot_k; llama_batch_init/common_batch_add/llama_decode vs common_batch/llama_process; LLAMA_EXAMPLE_KV_MEAN_CENTER; memory includes + llama_memory_i dynamic_casts; graph cb() tags on both cached build_attn paths (not no-cache/DSA paths).
+
+## Item 1 — mmproj layer-swap (AutoWHEELx2) — DONE
+
+- Source: AutoWHEELx2/llama.cpp--mmproj-swap-layers-ByGemini-3.5-pro @ 458659ce73feec85cd37fa090e31e5113be05a3e
+- Branch: tier1/mmproj-pool; merged to local godzilla (see git log)
+- Files: common/llama_mmproj_pool.{cpp,h} (new), hooks in common/{arg,common.h,CMakeLists}, tools/mtmd/{clip,mtmd}.{cpp,h}, tools/server/server-context.cpp, ggml/include/ggml-backend.h + ggml/src/ggml-backend.cpp (ggml_backend_tensor_rebind)
+- Build: CPU touched-TU build rc=0; objects llama_mmproj_pool.cpp.o, clip.cpp.o, mtmd.cpp.o, server-context.cpp.o, ggml-backend.cpp.o, arg.cpp.o
+- Adaptations: relative include for llama-impl.h; source slot.mem hunk skipped (unrelated)
