@@ -3327,6 +3327,10 @@ ggml_tensor * llm_graph_context::build_attn(
     ggml_build_forward_expand(gf, v_cur);
     ggml_build_forward_expand(gf, k_cur);
 
+    // hook point for KV cache calibration tooling (e.g. tools/kv-mean-center): this is
+    // the K tensor about to be written into the cache, tagged before cpy_k() merges dims.
+    cb(k_cur, "k_cache_in", il);
+
     ggml_tensor * k_tail_written = nullptr;
     ggml_tensor * v_tail_written = nullptr;
     const bool compact_tail = mctx_cur->has_compact_tail();
@@ -3759,6 +3763,11 @@ ggml_tensor * llm_graph_context::build_attn(
 
     if (k_cur) {
         ggml_build_forward_expand(gf, k_cur);
+    }
+
+    // hook point for KV cache calibration tooling (e.g. tools/kv-mean-center)
+    if (k_cur) {
+        cb(k_cur, "k_cache_in", il);
     }
 
     if (v_cur) {
