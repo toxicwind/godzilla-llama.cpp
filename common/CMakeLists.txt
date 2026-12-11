@@ -104,6 +104,8 @@ add_library(${TARGET}
     sampling.cpp
     sampling.h
     speculative.cpp
+    spec-tuner.cpp
+    spec-tuner.h
     speculative.h
     unicode.cpp
     unicode.h
