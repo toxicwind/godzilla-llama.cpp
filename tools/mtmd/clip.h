@@ -102,3 +102,6 @@ struct clip_cap {
     bool has_audio;
 };
 struct clip_cap clip_get_cap(const char * fname);
+
+std::vector<ggml_tensor *> clip_get_all_tensors(const struct clip_ctx * ctx);
+MTMD_API void clip_free_buffer(struct clip_ctx * ctx);
