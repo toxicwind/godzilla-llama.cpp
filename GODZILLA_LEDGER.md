@@ -64,3 +64,11 @@ Integrated claims from GODZILLA_INTEGRATION_PLAN.md:
 - Files: common/common.h (enum+field), common/common.cpp (from_name), common/arg.cpp (--ctx-checkpoints-eviction), tools/server/server-context.cpp (select_checkpoint_victim in create_checkpoint)
 - Build: CPU touched-TU build rc=0 (common.cpp.o, arg.cpp.o, server-context.cpp.o)
 - Adaptations: gz common_prompt_checkpoint has no prompt_end/data fields and no spill subsystem; variance over pos_max gaps, fifo preserves old front-erase
+
+## Item 3 — spec-tuner (ik) — DONE (adapted)
+
+- Source: ikawrakow/ik_llama.cpp @ 528fc2abcb3450720f0278449e3474c4d56b4f50 (PR 1595)
+- Branch: tier1/spec-tuner; merged to local godzilla (see git log)
+- Files: common/spec-tuner.{h,cpp} (new), hooks in common/speculative.cpp (init/draft/accept), common/common.h (autotune field), common/arg.cpp (--spec-autotune/--no-spec-autotune), common/CMakeLists.txt
+- Build: CPU touched-TU build rc=0 (spec-tuner.cpp.o, speculative.cpp.o, arg.cpp.o)
+- Adaptations: nested gz params via tuner_n_max/tuner_n_min helpers; DRAFT_* enum names; SUFFIX dropped (absent in gz); recurrent branch dropped; DFlash target-only arm via drafting=false; end_of_request unwired (no slot-TPS hook in gz speculative layer; per-step TPS measured in accept)
