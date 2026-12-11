@@ -56,3 +56,11 @@ Integrated claims from GODZILLA_INTEGRATION_PLAN.md:
 - Files: common/llama_mmproj_pool.{cpp,h} (new), hooks in common/{arg,common.h,CMakeLists}, tools/mtmd/{clip,mtmd}.{cpp,h}, tools/server/server-context.cpp, ggml/include/ggml-backend.h + ggml/src/ggml-backend.cpp (ggml_backend_tensor_rebind)
 - Build: CPU touched-TU build rc=0; objects llama_mmproj_pool.cpp.o, clip.cpp.o, mtmd.cpp.o, server-context.cpp.o, ggml-backend.cpp.o, arg.cpp.o
 - Adaptations: relative include for llama-impl.h; source slot.mem hunk skipped (unrelated)
+
+## Item 4 — variance-based checkpoint eviction (ik) — DONE
+
+- Source: ikawrakow/ik_llama.cpp @ 528fc2abcb3450720f0278449e3474c4d56b4f50 (PR 2020)
+- Branch: tier1/variance-ckpt-eviction; merged to local godzilla (see git log)
+- Files: common/common.h (enum+field), common/common.cpp (from_name), common/arg.cpp (--ctx-checkpoints-eviction), tools/server/server-context.cpp (select_checkpoint_victim in create_checkpoint)
+- Build: CPU touched-TU build rc=0 (common.cpp.o, arg.cpp.o, server-context.cpp.o)
+- Adaptations: gz common_prompt_checkpoint has no prompt_end/data fields and no spill subsystem; variance over pos_max gaps, fifo preserves old front-erase
