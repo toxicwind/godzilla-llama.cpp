@@ -2587,6 +2587,50 @@ private:
     }
 
     // n_tokens_cur: the number of tokens added to the batch for the current slot
+
+// Variance-based checkpoint eviction (ik_llama PR 2020, adapted to
+// common_prompt_checkpoint): remove the interior checkpoint whose two
+// neighbouring gaps have the smallest product, which minimises the
+// variance of the remaining gap distribution and keeps coverage uniform.
+// The first and last checkpoints are never removed by the variance path.
+static std::list<common_prompt_checkpoint>::iterator select_checkpoint_victim(
+        std::list<common_prompt_checkpoint> & ckpts, bool use_variance) {
+    if (ckpts.empty()) {
+        return ckpts.end();
+    }
+    if (!use_variance || ckpts.size() < 3) {
+        return ckpts.begin(); // fifo
+    }
+    if (ckpts.size() == 3) {
+        auto it = ckpts.begin();
+        ++it;
+        return it;
+    }
+    std::vector<int64_t> tokens;
+    tokens.reserve(ckpts.size());
+    for (const auto & c : ckpts) {
+        tokens.push_back((int64_t) c.pos_max);
+    }
+    const size_t n = tokens.size();
+    const double max_pos = (double) tokens[n - 1];
+    size_t best_idx = 1;
+    double best_variance = INFINITY;
+    for (size_t i = 1; i < n - 1; i++) {
+        double diff  = (double) (tokens[i] - tokens[i - 1]);
+        double diff2 = (double) (tokens[i + 1] - tokens[i]);
+        double variance = diff * (diff2 / max_pos);
+        if (variance < best_variance) {
+            best_variance = variance;
+            best_idx = i;
+        }
+    }
+    auto it = ckpts.begin();
+    for (size_t i = 0; i < best_idx; i++) {
+        ++it;
+    }
+    return it;
+}
+
     void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
         const int id_task = slot.task->id;
 
@@ -2608,12 +2652,18 @@ private:
 
         while (slot.prompt.checkpoints.size() >= (size_t) params_base.n_ctx_checkpoints) {
             // make room for the new checkpoint, if needed
-            const auto & cur = slot.prompt.checkpoints.front();
+            const bool use_variance = params_base.ctx_checkpoint_eviction == COMMON_CHECKPOINT_EVICTION_VARIANCE ||
+                                      params_base.ctx_checkpoint_eviction == COMMON_CHECKPOINT_EVICTION_AUTO;
+            auto it_victim = select_checkpoint_victim(slot.prompt.checkpoints, use_variance);
+            if (it_victim == slot.prompt.checkpoints.end()) {
+                break;
+            }
+            const auto & cur = *it_victim;
 
             SLT_WRN(slot, "erasing old context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                     cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
 
-            slot.prompt.checkpoints.erase(slot.prompt.checkpoints.begin());
+            slot.prompt.checkpoints.erase(it_victim);
         }
 
         auto & cur = slot.prompt.checkpoints.emplace_back();
