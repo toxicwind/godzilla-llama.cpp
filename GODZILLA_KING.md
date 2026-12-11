@@ -67,3 +67,11 @@ VandelayNexus, on start with `triattention` capability / godzilla recipe:
 4. Inject `--triattention-stats <path>` (+ budget/window defaults) into argv  
 
 Operator does **not** run a separate “calibrate then start” dance.
+
+## Ollama rule (2026-12-11)
+
+Cherry-pick FEATURES only, never add the ollama binary. Ollama's relation
+to this tree is name/feature-level only (see provenance ledger): any
+feature taken from ollama gets a ledger row — origin repo + full commit
+SHA, what was taken, what was refused and why. No vendored ollama
+executables, no runtime dependency on an ollama install.
