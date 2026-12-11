@@ -14,7 +14,7 @@ void llama_model_bitnet::load_arch_tensors(llama_model_loader &) {
     LLAMA_LOAD_LOCALS;
 
     // BitNet-b1.58 I2_S packs per-tensor scale in weight bytes; external .scale tensors are not used (MS parity).
-    const bool load_external_scales = (arch != LLM_ARCH_BITNET_B158);
+    const bool load_external_scales = (arch != LLM_ARCH_BITNET);
 
     tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0);
 

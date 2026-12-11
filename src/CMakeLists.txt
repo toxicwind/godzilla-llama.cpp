@@ -7,6 +7,11 @@ llama_add_compile_flags()
 # llama
 
 file(GLOB LLAMA_MODELS_SOURCES "models/*.cpp")
+# dspark.cpp and laguna.cpp are orphaned WIP: llama_model_dspark / llama_model_laguna
+# are not declared in models.h nor registered in llama-arch at HEAD (only dspark tensor
+# fields exist in llama-model.h), so they cannot compile. Exclude them from the glob
+# until their model classes land.
+list(FILTER LLAMA_MODELS_SOURCES EXCLUDE REGEX "models/(dspark|laguna)\\.cpp$")
 
 add_library(llama
             ../include/llama.h
