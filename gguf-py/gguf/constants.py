@@ -4733,6 +4733,8 @@ class VisionProjectorType:
     NEMOTRON_V2_VL = "nemotron_v2_vl"
     HUNYUANVL      = "hunyuanvl"
     MINICPMV4_6    = "minicpmv4_6"
+    MINICPMV4_7    = "minicpmv4_7"
+    MINICPMO5_5    = "minicpmo5_5"
     GRANITE_SPEECH = "granite_speech"  # audio
     MIMOVL         = "mimovl"
     GRANITE4_VISION = "granite4_vision"
