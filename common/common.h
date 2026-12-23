@@ -421,6 +421,8 @@ enum common_speculative_dm_controller {
 struct common_params_speculative {
     std::vector<enum common_speculative_type> types = { COMMON_SPECULATIVE_TYPE_NONE };
 
+    bool autotune = false; // automatically optimize speculative params for max tokens/sec (spec-tuner MAB)
+
     double synth_len = -1.0;
     std::vector<double> synth_rates;
 

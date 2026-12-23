@@ -1,5 +1,7 @@
 #include "speculative.h"
 
+#include "spec-tuner.h"
+
 #include "common.h"
 #include "ggml.h"
 #include "ggml-cpp.h"
@@ -3170,6 +3172,12 @@ struct common_speculative {
     // which implementaion was used for a given seq_id
     std::vector<common_speculative_impl *> impl_last;
 
+    // spec-tuner autotune (ik_llama port, see common/spec-tuner.h); null unless --spec-autotune
+    std::unique_ptr<spec_tuner> tuner;
+    common_params_speculative tuner_params;
+    std::vector<int> tuner_last_drafted;
+    std::vector<int64_t> tuner_step_start_us;
+
     std::vector<double> synth_probs;
 };
 
@@ -3913,7 +3921,20 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         /* .impls       = */ std::move(impls),
         /* .impl_last   = */ std::vector<common_speculative_impl *>(n_seq, nullptr),
         /* .synth_probs = */ {},
+        /* .tuner       = */ nullptr,
+        /* .tuner_params = */ {},
+        /* .tuner_last_drafted = */ {},
+        /* .tuner_step_start_us = */ {},
     });
+
+    if (params.autotune && params.types.size() == 1 && params.types[0] != COMMON_SPECULATIVE_TYPE_NONE && !result->impls.empty()) {
+        result->tuner = std::make_unique<spec_tuner>();
+        result->tuner->init(params.types[0], params);
+        result->tuner_params = params;
+        result->tuner_last_drafted.assign(n_seq, 0);
+        result->tuner_step_start_us.assign(n_seq, 0);
+        SPC_INF("spec-tuner autotune enabled for type %s\n", common_speculative_type_to_str(params.types[0]).c_str());
+    }
 
     const int32_t n_max_configured = common_speculative_n_max(&params);
     const int32_t n_max_effective  = common_speculative_n_max(result.get());
@@ -4001,6 +4022,42 @@ bool common_speculative_dflash_inject_rows(common_speculative * spec, llama_seq_
             seq_id, first_row, first_pos, count);
 }
 
+static void common_speculative_tuner_apply(common_speculative * spec) {
+    const auto & tp = spec->tuner_params;
+
+    for (auto & impl : spec->impls) {
+        if (auto * d = dynamic_cast<common_speculative_impl_draft_simple *>(impl.get())) {
+            d->params.n_max = tp.draft.n_max; d->params.n_min = tp.draft.n_min; d->params.p_min = tp.draft.p_min;
+        } else if (auto * d = dynamic_cast<common_speculative_impl_draft_eagle3 *>(impl.get())) {
+            d->params.n_max = tp.draft.n_max; d->params.n_min = tp.draft.n_min; d->params.p_min = tp.draft.p_min;
+        } else if (auto * d = dynamic_cast<common_speculative_impl_draft_dflash *>(impl.get())) {
+            d->params.n_max = tp.draft.n_max; d->params.n_min = tp.draft.n_min; d->params.p_min = tp.draft.p_min;
+        } else if (auto * d = dynamic_cast<common_speculative_impl_draft_mtp *>(impl.get())) {
+            d->params.n_max = tp.draft.n_max; d->params.n_min = tp.draft.n_min; d->params.p_min = tp.draft.p_min;
+        } else if (auto * m = dynamic_cast<common_speculative_impl_ngram_mod *>(impl.get())) {
+            m->params.n_max = tp.ngram_mod.n_max; m->params.n_min = tp.ngram_mod.n_min;
+        }
+    }
+
+    const int32_t eff_n_max = spec->tuner->spec_type == COMMON_SPECULATIVE_TYPE_NGRAM_MOD
+        ? tp.ngram_mod.n_max : tp.draft.n_max;
+    const bool target_only = spec->tuner->spec_type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH && eff_n_max == 0;
+
+    for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) spec->dparams.size(); ++seq_id) {
+        auto & dp = spec->dparams[seq_id];
+        if (!dp.drafting) {
+            continue;
+        }
+        dp.n_max = eff_n_max;
+        if (seq_id < (llama_seq_id) spec->tuner_step_start_us.size()) {
+            spec->tuner_step_start_us[seq_id] = ggml_time_us();
+        }
+        if (target_only) {
+            dp.drafting = false;
+        }
+    }
+}
+
 void common_speculative_draft(common_speculative * spec) {
     if (spec == nullptr) {
         return;
@@ -4022,6 +4079,11 @@ void common_speculative_draft(common_speculative * spec) {
         if (n_drafting == 0) {
             return;
         }
+    }
+
+    if (spec->tuner && spec->tuner->enabled) {
+        spec->tuner->propose(spec->tuner_params);
+        common_speculative_tuner_apply(spec);
     }
 
     for (auto & impl : spec->impls) {
@@ -4089,6 +4151,13 @@ void common_speculative_draft(common_speculative * spec) {
             dp.drafting = false;
         }
     }
+
+    if (spec->tuner && spec->tuner->enabled) {
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) dparams.size() && seq_id < (llama_seq_id) spec->tuner_last_drafted.size(); ++seq_id) {
+            const auto & dp = dparams[seq_id];
+            spec->tuner_last_drafted[seq_id] = dp.result ? (int) dp.result->size() : 0;
+        }
+    }
 }
 
 void common_speculative_accept(common_speculative * spec, llama_seq_id seq_id, uint16_t n_accepted) {
@@ -4097,6 +4166,15 @@ void common_speculative_accept(common_speculative * spec, llama_seq_id seq_id, u
     if (impl == nullptr) {
         GGML_ASSERT(n_accepted == 0);
         return;
+    }
+
+    if (spec->tuner && spec->tuner->enabled) {
+        const int64_t t0 = seq_id < (llama_seq_id) spec->tuner_step_start_us.size() ? spec->tuner_step_start_us[seq_id] : 0;
+        const double elapsed_s = t0 > 0 ? (ggml_time_us() - t0) / 1e6 : 0.0;
+        const double step_tps = elapsed_s > 0.0 ? (n_accepted + 1) / elapsed_s : 0.0;
+        const int n_drafted = seq_id < (llama_seq_id) spec->tuner_last_drafted.size() ? spec->tuner_last_drafted[seq_id] : 0;
+        spec->tuner->accept_feedback(n_accepted, n_drafted, step_tps);
+        spec->tuner->write_best(spec->tuner_params);
     }
 
     {
