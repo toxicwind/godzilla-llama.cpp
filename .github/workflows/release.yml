@@ -140,8 +140,8 @@ jobs:
             echo "Unsupported event ${EVENT_NAME}; builds must use main-owned workflow_dispatch." >&2
             exit 1
           fi
-          if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
-            echo "Build workflow_dispatch must run on main, not ${GITHUB_REF}." >&2
+          if [[ "${GITHUB_REF}" != "refs/heads/godzilla" ]]; then
+            echo "Build workflow_dispatch must run on godzilla, not ${GITHUB_REF}." >&2
             exit 1
           fi
 

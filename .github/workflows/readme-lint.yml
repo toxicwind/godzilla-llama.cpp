@@ -1,0 +1,59 @@
+name: Public README & Workflow Check
+
+on:
+  push:
+    branches:
+      - godzilla
+    paths:
+      - "README.md"
+      - ".github/workflows/**"
+  pull_request:
+    branches:
+      - godzilla
+    paths:
+      - "README.md"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Validate README & workflows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check README hygiene
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          text = Path("README.md").read_text(encoding="utf-8")
+          errors = []
+          if "\u2014" in text or "\u2013" in text:
+              errors.append("Found em-dash or en-dash in README.md")
+          for pat, label in [
+              (r"10\.0\.0\.\d+", "private LAN IP"),
+              (r"/home/[a-z_][a-z0-9_-]*", "local home path"),
+              (r"\bPID\s+\d+", "raw PID"),
+          ]:
+              if re.search(pat, text, re.IGNORECASE):
+                  errors.append(f"Found forbidden {label} in README.md")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print("README hygiene OK")
+          PY
+
+      - name: Validate workflow YAML syntax
+        run: |
+          python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+
+          for p in sorted(Path(".github/workflows").glob("*.yml")):
+              yaml.safe_load(p.read_text(encoding="utf-8"))
+              print(f"YAML OK: {p}")
+          PY

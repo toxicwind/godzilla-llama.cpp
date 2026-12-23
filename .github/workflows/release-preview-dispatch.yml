@@ -33,7 +33,7 @@ jobs:
           fi
           gh workflow run release.yml \
             --repo "${GITHUB_REPOSITORY}" \
-            --ref main \
+            --ref godzilla \
             --field source_ref="${SOURCE_REF}" \
             --field source_sha="${SOURCE_SHA}" \
             --field tag_name="preview-${SOURCE_REF}" \
