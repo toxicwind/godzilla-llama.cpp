@@ -3195,12 +3195,44 @@ private:
 
         while (slot.prompt.checkpoints.size() >= (size_t) params_base.n_ctx_checkpoints) {
             // make room for the new checkpoint, if needed
-            const auto & cur = *slot.prompt.checkpoints.front();
+            const bool use_variance = params_base.ctx_checkpoint_eviction == COMMON_CHECKPOINT_EVICTION_VARIANCE ||
+                                      params_base.ctx_checkpoint_eviction == COMMON_CHECKPOINT_EVICTION_AUTO;
+            auto it_victim = slot.prompt.checkpoints.begin();
+            if (use_variance && slot.prompt.checkpoints.size() >= 3) {
+                if (slot.prompt.checkpoints.size() == 3) {
+                    ++it_victim;
+                } else {
+                    std::vector<int64_t> tokens;
+                    tokens.reserve(slot.prompt.checkpoints.size());
+                    for (const auto & c : slot.prompt.checkpoints) {
+                        tokens.push_back((int64_t) c->pos_max);
+                    }
+                    const size_t n = tokens.size();
+                    const double max_pos = (double) tokens[n - 1];
+                    size_t best_idx = 1;
+                    double best_variance = INFINITY;
+                    if (max_pos > 0.0) {
+                        for (size_t i = 1; i < n - 1; i++) {
+                            double diff  = (double) (tokens[i] - tokens[i - 1]);
+                            double diff2 = (double) (tokens[i + 1] - tokens[i]);
+                            double variance = diff * (diff2 / max_pos);
+                            if (variance < best_variance) {
+                                best_variance = variance;
+                                best_idx = i;
+                            }
+                        }
+                    }
+                    for (size_t i = 0; i < best_idx; i++) {
+                        ++it_victim;
+                    }
+                }
+            }
+            const auto & cur = **it_victim;
 
             SLT_WRN(slot, "erasing old context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                     cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
 
-            slot.prompt.checkpoints.erase(slot.prompt.checkpoints.begin());
+            slot.prompt.checkpoints.erase(it_victim);
         }
 
         slot.prompt.checkpoints.push_back(std::make_shared<const common_prompt_checkpoint>(std::move(cur)));

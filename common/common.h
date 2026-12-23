@@ -518,6 +518,14 @@ struct common_reasoning_loop_guard_params {
 
 common_reasoning_loop_guard_mode common_reasoning_loop_guard_mode_from_name(const std::string & value);
 const char * common_reasoning_loop_guard_mode_name(common_reasoning_loop_guard_mode value);
+
+enum common_checkpoint_eviction {
+    COMMON_CHECKPOINT_EVICTION_AUTO,
+    COMMON_CHECKPOINT_EVICTION_FIFO,
+    COMMON_CHECKPOINT_EVICTION_VARIANCE,
+};
+
+common_checkpoint_eviction common_checkpoint_eviction_from_name(const std::string & format);
 void common_validate_reasoning_loop_guard_params(const common_reasoning_loop_guard_params & params);
 
 
@@ -751,6 +759,7 @@ struct common_params {
     bool    cache_prompt        = true;  // whether to enable prompt caching
     bool    cache_idle_slots    = true;  // save and clear idle slots upon starting a new task
     int32_t n_ctx_checkpoints   = 32;    // max number of context checkpoints per slot
+    common_checkpoint_eviction ctx_checkpoint_eviction = COMMON_CHECKPOINT_EVICTION_VARIANCE; // checkpoint eviction strategy
     int32_t kv_unified_per_slot = 0;     // max context per parallel slot; 0 = unset
     int32_t checkpoint_min_step = 8192;  // minimum spacing between context checkpoints
     int32_t cache_ram_mib       = 8192;  // -1 = no limit, 0 - disable, 1 = 1 MiB, etc.
