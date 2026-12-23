@@ -733,6 +733,9 @@ struct common_params {
     int image_max_tokens = -1;
     int mtmd_batch_max_tokens = 1024;
 
+    // mmproj swap pool (see common/llama_mmproj_pool.h)
+    int n_mmproj_swap = 0; // --mmproj-swap-layers: LLM layers evicted per vision step
+
     // for video input
     float       video_fps                   = 4.0f;
     int64_t     video_timestamp_interval_ms = 5000;

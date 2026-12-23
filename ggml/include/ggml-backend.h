@@ -73,6 +73,9 @@ extern "C" {
     GGML_API void ggml_backend_tensor_copy  (const struct ggml_tensor * src, struct ggml_tensor * dst);
     GGML_API void ggml_backend_tensor_copy_n(const struct ggml_tensor * const * srcs, struct ggml_tensor * const * dsts, size_t n_tensors);
 
+    // rebind a tensor to a new buffer and data pointer (useful for VRAM overlay/swapping)
+    GGML_API void ggml_backend_tensor_rebind(struct ggml_tensor * tensor, ggml_backend_buffer_t buffer, void * data);
+
     //
     // Backend (stream)
     //

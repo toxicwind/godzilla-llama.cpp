@@ -5366,6 +5366,27 @@ static void stub_log_callback(enum ggml_log_level, const char *, void *) {
     // do nothing
 }
 
+// return all vision encoder tensors of the multimodal model.
+// used by the mmproj swap pool to relocate them between GPU and host.
+std::vector<ggml_tensor *> mtmd_get_vision_tensors(mtmd_context * mctx) {
+    std::vector<ggml_tensor *> result;
+    if (!mctx || !mctx->models.v || !mctx->models.v->ctx_data.get()) {
+        return result;
+    }
+    ggml_tensor * t = ggml_get_first_tensor(mctx->models.v->ctx_data.get());
+    while (t) {
+        result.push_back(t);
+        t = ggml_get_next_tensor(mctx->models.v->ctx_data.get(), t);
+    }
+    return result;
+}
+
+void mtmd_free_vision_buffer(mtmd_context * mctx) {
+    if (mctx && mctx->models.v) {
+        mctx->models.v->buf.reset();
+    }
+}
+
 mtmd_memory_usage mtmd_get_memory_usage(const char * mmproj_fname,
                                         struct mtmd_context_params ctx_params) {
     mtmd::context_ptr ctx;

@@ -104,6 +104,8 @@ add_library(${TARGET}
     ngram-map.h
     ngram-mod.cpp
     ngram-mod.h
+    llama_mmproj_pool.cpp
+    llama_mmproj_pool.h
     peg-parser.cpp
     peg-parser.h
     preset.cpp

@@ -25,6 +25,7 @@
 #include "speculative.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
+#include "llama_mmproj_pool.h"
 #include "base64.hpp"
 
 #include <algorithm>
@@ -350,6 +351,10 @@ struct server_slot {
     // multimodal
     mtmd_context * mctx = nullptr;
     mtmd::batch_ptr mbatch = nullptr;
+
+    // mmproj swap pool: evicts LLM layers to host RAM during vision encode.
+    struct llama_mmproj_pool * mmproj_pool = nullptr;
+    llama_context * ctx_tgt = nullptr;
 
     struct tts_ctx {
         mtmd_helper::gen_audio ctx;
@@ -1124,7 +1129,32 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
     // TODO @ngxson : move this log line to debug when it become more stable
     SLT_TRC(slot, "encoding mtmd batch from idx = %zu, n_chunks = %d\n", idx, n_added);
 
+    // mmproj swap in/out RAII guard
+    struct MmprojSwapGuard {
+        llama_mmproj_pool * pool;
+        llama_context * ctx;
+        bool swapped;
+        MmprojSwapGuard(llama_mmproj_pool * p, llama_context * c) : pool(p), ctx(c), swapped(false) {}
+        bool swap_in() {
+            if (pool) {
+                swapped = llama_mmproj_pool_swap_in(pool, ctx);
+            }
+            return !pool || swapped;
+        }
+        ~MmprojSwapGuard() {
+            if (pool && swapped) {
+                llama_mmproj_pool_swap_back(pool, ctx);
+            }
+        }
+    } guard(slot.mmproj_pool, slot.ctx_tgt);
+
+    if (!guard.swap_in()) {
+        SLT_ERR(slot, "%s", "mmproj swap_in failed; insufficient VRAM\n");
+        return -1;
+    }
+
     res = mtmd_batch_encode(mbatch.get());
+    // guard destruction handles swap_back unconditionally, even if mtmd_batch_encode throws
     if (res != 0) {
         SLT_ERR(slot, "failed to encode mtmd batch for chunk idx = %zu, res = %d\n", idx, res);
         return -1;
@@ -1254,6 +1284,8 @@ public:
     llama_model * model_tgt = nullptr;
 
     mtmd_context * mctx = nullptr;
+    // mmproj swap pool: evicts LLM layers to host RAM when vision encoder runs.
+    struct llama_mmproj_pool * mmproj_pool = nullptr;
     mtmd_helper_cap mtmd_cap = {};
     // note: video_params.ffmpeg_bin_dir points into params_base, which outlives this struct
     mtmd_helper_init_opt init_opt = mtmd_helper_init_opt_default();
@@ -1397,13 +1429,18 @@ private:
         model_dft        = nullptr;
         draft_owns_state = false;
 
+        // pool must be freed before its owners: it holds pointers into
+        // the LLM model tensors and mmproj tensors.
+        llama_mmproj_pool_free(mmproj_pool);
+        mmproj_pool = nullptr;
+
+        mtmd_free(mctx);
+        mctx = nullptr;
+
         llama_init.reset();
 
         ctx_tgt = nullptr;
         model_tgt = nullptr;
-
-        mtmd_free(mctx);
-        mctx = nullptr;
     }
 
     void handle_sleeping_state(bool new_state) {
@@ -1674,6 +1711,53 @@ private:
                 params_base.n_cache_reuse = 0;
                 SRV_WRN("%s\n", "cache_reuse is not supported by multimodal, it will be disabled");
             }
+
+            // Resolve parameter conflicts: forcefully disable swap if vision GPU acceleration is disabled
+            if (params_base.n_mmproj_swap != 0 && !params_base.mmproj_use_gpu) {
+                SRV_WRN("%s\n", "Conflict detected: --mmproj-swap-layers is ignored because --no-mmproj-offload is active.");
+                params_base.n_mmproj_swap = 0;
+            }
+
+            // mmproj swap pool: evict LLM layers to host RAM when vision runs
+            if (params_base.n_mmproj_swap != 0 && mctx) {
+                auto mmproj_tensors = mtmd_get_vision_tensors(mctx);
+
+                size_t mtmd_total_mem = 0;
+                for (const auto & [dev, size] : mmproj_usage.backend_mem_usage) {
+                    mtmd_total_mem += size;
+                }
+
+                size_t mtmd_weight_mem = 0;
+                for (auto * t : mmproj_tensors) {
+                    mtmd_weight_mem += ggml_nbytes(t);
+                }
+
+                size_t mtmd_compute_overhead = 0;
+                if (mtmd_total_mem > mtmd_weight_mem) {
+                    mtmd_compute_overhead = mtmd_total_mem - mtmd_weight_mem;
+                }
+
+                size_t dynamic_overhead_bytes = mtmd_compute_overhead;
+                if (dynamic_overhead_bytes == 0) {
+                    dynamic_overhead_bytes = 300 * 1024 * 1024;
+                    SRV_WRN("mmproj compute overhead detection failed or zero, using fallback %zu MB\n", dynamic_overhead_bytes / 1024 / 1024);
+                } else {
+                    SRV_INF("mmproj dynamic overhead evaluated: Compute Buffer=%zu MB\n", mtmd_compute_overhead / 1024 / 1024);
+                }
+
+                mmproj_pool = llama_mmproj_pool_init(
+                    model_tgt,
+                    params_base.n_mmproj_swap,
+                    mmproj_tensors,
+                    dynamic_overhead_bytes
+                );
+                if (mmproj_pool) {
+                    mtmd_free_vision_buffer(mctx);
+                    SRV_INF("%s", "mmproj swap pool initialized, vision VRAM freed.\n");
+                } else {
+                    SRV_WRN("%s\n", "mmproj swap pool not created; vision will run without LLM layer eviction");
+                }
+            }
         }
 
         mtmd_cap = mtmd_helper_get_capabilities(model_tgt, mctx);
@@ -1798,6 +1882,8 @@ private:
             slot.n_ctx   = n_ctx_slot();
 
             slot.mctx                   = mctx;
+            slot.mmproj_pool            = mmproj_pool;
+            slot.ctx_tgt                = ctx_tgt;
             slot.prompt.tokens.has_mtmd = mctx != nullptr;
 
             if (has_cap_tts()) {
