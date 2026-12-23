@@ -269,9 +269,15 @@ extern "C" {
         GGML_TYPE_Q2_1    = 48,
         // Prism-private formats from PrismML's fork, kept at their upstream-fork ids so
         // Bonsai 2 files load unchanged. type_traits is sized to COUNT, 50..141 stay unused.
+        GGML_TYPE_F8_E4M3 = 49, // upstream GGUF id 43 is mapped at the file boundary
+        // Godzilla fork types (pinned ids, zero collision with 49/142/143):
+        GGML_TYPE_IQ2_BN   = 60,
+        GGML_TYPE_Q8_K64   = 61,
+        GGML_TYPE_TURBO2_0 = 63,
+        GGML_TYPE_TURBO3_0 = 64,
+        GGML_TYPE_TURBO4_0 = 65,
         GGML_TYPE_PQ2_0   = 142, // ternary, group 128 (upstream Q2_0 is group 64)
         GGML_TYPE_PTQ1_0  = 143, // ternary, group 128, trits packed base-3, five per byte
-        GGML_TYPE_F8_E4M3 = 49, // upstream GGUF id 43 is mapped at the file boundary
         GGML_TYPE_COUNT   = 144,
     };
 
