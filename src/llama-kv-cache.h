@@ -312,6 +312,11 @@ public:
     // store k_cur and v_cur in the cache based on the provided head location
     ggml_tensor * cpy_k(ggml_context * ctx, ggml_tensor * k_cur, ggml_tensor * k_idxs, int32_t il, const slot_info & sinfo) const;
     ggml_tensor * cpy_v(ggml_context * ctx, ggml_tensor * v_cur, ggml_tensor * v_idxs, int32_t il, const slot_info & sinfo) const;
+
+    //
+    // K-cache mean-centering (see docs/kv-mean-center.md)
+    //
+    bool load_kv_mean_center(const char * path, bool require_q4_0 = true);
     ggml_tensor * cpy_k_with_tail(
             ggml_context * ctx, ggml_tensor * k_cur, ggml_tensor * k_idxs,
             ggml_tensor * tail_idxs, int32_t il, const slot_info & sinfo) const;
@@ -556,6 +561,11 @@ private:
 
     // model layer id -> KV cache layer id
     std::unordered_map<int32_t, int32_t> map_layer_ids;
+
+    // K-cache mean-centering bias (see load_kv_mean_center())
+    std::vector<ggml_tensor *> k_bar;
+    std::vector<ggml_context_ptr> k_bar_ctxs;
+    std::vector<ggml_backend_buffer_ptr> k_bar_bufs;
     // Shared auxiliary layer id -> source model layer id.
     std::unordered_map<int32_t, int32_t> shared_layer_ids;
 

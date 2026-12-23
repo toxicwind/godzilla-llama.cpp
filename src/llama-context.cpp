@@ -9,6 +9,8 @@
 #include "llama-io-write-host.h"
 #include "llama-kv-cache-kvarn.h"
 #include "llama-kv-cache-iswa.h"
+#include "llama-memory-hybrid-iswa.h"
+#include "llama-memory-hybrid.h"
 #include "llama-kv-cache-tail.h"
 #include "llama-kv-tail-request.h"
 #include "llama-kvarn.h"
@@ -982,6 +984,35 @@ llama_context::llama_context(
             }
             if (actual_tail_type != GGML_TYPE_COUNT) {
                 cparams.kv_tail_type = actual_tail_type;
+            }
+
+            if (params.path_kv_mean_center != nullptr) {
+                std::vector<llama_kv_cache *> kvs;
+                auto add_kv = [&kvs](llama_memory_i * mem) {
+                    if (auto * kv = dynamic_cast<llama_kv_cache *>(mem)) {
+                        kvs.push_back(kv);
+                    }
+                };
+                if (auto * kv = dynamic_cast<llama_kv_cache *>(memory.get())) {
+                    kvs.push_back(kv);
+                } else if (auto * kv_iswa = dynamic_cast<llama_kv_cache_iswa *>(memory.get())) {
+                    add_kv(kv_iswa->get_base());
+                    add_kv(kv_iswa->get_swa());
+                } else if (auto * hyb = dynamic_cast<llama_memory_hybrid *>(memory.get())) {
+                    add_kv(hyb->get_mem_attn());
+                } else if (auto * hyb_iswa = dynamic_cast<llama_memory_hybrid_iswa *>(memory.get())) {
+                    add_kv(hyb_iswa->get_mem_attn()->get_base());
+                    add_kv(hyb_iswa->get_mem_attn()->get_swa());
+                }
+                if (kvs.empty()) {
+                    throw std::runtime_error("path_kv_mean_center is only supported for standard KV caches "
+                            "(not recurrent-only or MLA/DSA memory types)");
+                }
+                for (auto * kv : kvs) {
+                    if (!kv->load_kv_mean_center(params.path_kv_mean_center)) {
+                        throw std::runtime_error("failed to load K-cache mean-centering bias file");
+                    }
+                }
             }
         } else if (cparams.kv_tail_tokens > 0 || cparams.kv_tail_tokens_swa > 0) {
             throw std::runtime_error("KV tail cache requested for a model without cache memory");
@@ -5361,6 +5392,7 @@ llama_context_params llama_context_default_params() {
         /*.type_k                      =*/ GGML_TYPE_F16,
         /*.type_v                      =*/ GGML_TYPE_F16,
         /*.kvarn                       =*/ llama_kvarn_default_params(),
+        /*.path_kv_mean_center         =*/ nullptr,
         /*.moe_cache_size              =*/ 0,
         /*.moe_cache_cpu_share         =*/ 0.0f,
         /*.abort_callback              =*/ nullptr,
@@ -5591,6 +5623,12 @@ llama_context * llama_init_from_model(
                 return nullptr;
             }
         }
+    }
+
+    if (params.path_kv_mean_center != nullptr && params.type_k != GGML_TYPE_Q4_0) {
+        LLAMA_LOG_ERROR("%s: path_kv_mean_center requires the K cache type to be Q4_0 (got %s)\n",
+                __func__, ggml_type_name(params.type_k));
+        return nullptr;
     }
 
     if (params.pooling_type != LLAMA_POOLING_TYPE_UNSPECIFIED &&
