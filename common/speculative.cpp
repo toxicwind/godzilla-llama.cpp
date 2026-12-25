@@ -3925,11 +3925,11 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         /* .dparams     = */ common_speculative_draft_params_vec(n_seq),
         /* .impls       = */ std::move(impls),
         /* .impl_last   = */ std::vector<common_speculative_impl *>(n_seq, nullptr),
-        /* .synth_probs = */ {},
         /* .tuner       = */ nullptr,
         /* .tuner_params = */ {},
         /* .tuner_last_drafted = */ {},
         /* .tuner_step_start_us = */ {},
+        /* .synth_probs = */ {},
     });
 
     if (params.autotune && params.types.size() == 1 && params.types[0] != COMMON_SPECULATIVE_TYPE_NONE && !result->impls.empty()) {

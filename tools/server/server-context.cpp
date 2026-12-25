@@ -354,7 +354,6 @@ struct server_slot {
 
     // mmproj swap pool: evicts LLM layers to host RAM during vision encode.
     struct llama_mmproj_pool * mmproj_pool = nullptr;
-    llama_context * ctx_tgt = nullptr;
 
     struct tts_ctx {
         mtmd_helper::gen_audio ctx;

@@ -3042,6 +3042,10 @@ int llama_context::decode(const llama_batch_ext & batch_inp, bool compact_greedy
         ggml_status status;
 
         const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
+        if (res && cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP && n_tokens_all > cparams.n_ubatch) {
+            // Serialize multi-ubatch MTP draft decode to avoid overlapping mutable KV writes (#26827)
+            synchronize();
+        }
 
         if (!res) {
             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module

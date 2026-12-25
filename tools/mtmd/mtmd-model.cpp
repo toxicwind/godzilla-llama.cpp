@@ -4781,6 +4781,12 @@ int64_t mtmd_graph_qwen3a::qwen3a_tokens_for_frames(int64_t n_frames) {
     return n_full * tokens_per_chunk + n_tail_tokens;
 }
 
+
+int64_t mtmd_graph_fish_rt_a::n_tokens(int64_t n_rows) {
+    const int64_t n_blocks = (n_rows + block_rows - 1) / block_rows;
+    return n_rows + 2 * std::max<int64_t>(0, n_blocks - 1);
+}
+
 int mtmd_model::n_output_tokens(const mtmd_image_f32 * img) const {
     const auto & params = hparams;
 
