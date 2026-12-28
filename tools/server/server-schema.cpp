@@ -260,6 +260,8 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
                     std::string grammar_str      = json_schema_to_grammar(schema);
                     SRV_DBG("Converted grammar: %s\n", grammar_str.c_str());
                     params.sampling.grammar      = {COMMON_GRAMMAR_TYPE_OUTPUT_FORMAT, std::move(grammar_str)};
+                    common_json_schema_keys(schema, params.sampling.grammar_keys,
+                                            params.sampling.grammar_keys_required);
                 } catch (const std::exception & e) {
                     throw std::runtime_error(std::string("\"json_schema\": ") + e.what());
                 }

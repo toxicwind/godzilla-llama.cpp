@@ -48,6 +48,12 @@ struct common_speculative_draft_params {
 
     // the generated draft from the last _draft() call
     llama_tokens * result;
+
+    // grammar-as-a-drafter inputs (pointers into the slot task params;
+    // lifetime = task, the draft call is synchronous)
+    const common_grammar * grammar = nullptr;
+    const std::vector<std::string> * grammar_keys = nullptr;
+    int32_t grammar_keys_required = 0;
 };
 
 common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);

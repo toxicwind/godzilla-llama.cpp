@@ -178,6 +178,7 @@ enum common_speculative_type {
     COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V, // self-speculative decoding with n-gram keys and 4 m-gram values
     COMMON_SPECULATIVE_TYPE_NGRAM_MOD,
     COMMON_SPECULATIVE_TYPE_NGRAM_CACHE,   // self-speculative decoding with 3-level n-gram cache
+    COMMON_SPECULATIVE_TYPE_GRAMMAR,       // grammar-as-a-drafter (JSON template/forced chains)
     COMMON_SPECULATIVE_TYPE_COUNT          // number of types, unknown type
 };
 
@@ -271,6 +272,10 @@ struct common_params_sampling {
     common_grammar              grammar;      // optional grammar constraint (user / output-format / tool-calls)
     bool                                grammar_lazy = false;
     std::vector<common_grammar_trigger> grammar_triggers; // optional triggers (for lazy grammars)
+    // retained top-level schema keys (required first) for grammar-as-a-drafter;
+    // populated wherever an OUTPUT_FORMAT grammar is built from a JSON schema
+    std::vector<std::string>            grammar_keys;
+    int32_t                             grammar_keys_required = 0;
     std::set<llama_token>               preserved_tokens;
 
     std::vector<llama_logit_bias> logit_bias;     // logit biases to apply
@@ -370,6 +375,13 @@ struct common_params_speculative_ngram_cache {
     std::string lookup_cache_dynamic; // path of dynamic ngram cache file for lookup decoding
 };
 
+// grammar-as-a-drafter: draft JSON template/forced chains derived from the
+// retained schema keys; verified by the target like any other draft
+struct common_params_speculative_grammar {
+    int32_t n_max = 16;  // maximum number of tokens to draft per chain
+    bool    close = true; // draft the closing '}' once all required keys are out
+};
+
 // BeeLlama's adaptive draft-max controller is intentionally independent of
 // the speculative implementation.  Upstream remains authoritative for all
 // draft modes; the controller only chooses the next DFlash draft horizon.
@@ -392,6 +404,8 @@ struct common_params_speculative {
     common_params_speculative_ngram_map ngram_map_k4v;
 
     common_params_speculative_ngram_cache ngram_cache;
+
+    common_params_speculative_grammar grammar;
 
     // Adaptive DFlash draft horizon.  "profit" is the only retained Bee
     // controller; the old fringe controller was coupled to the retired fork
