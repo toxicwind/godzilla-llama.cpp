@@ -1445,6 +1445,11 @@ private:
             slots.emplace_back();
         }
 
+        // grammar-as-a-drafter needs the target vocab even when no draft
+        // model is loaded; wire ctx_tgt unconditionally (ctx_dft stays
+        // draft-only, set in the has_spec block above)
+        params_base.speculative.draft.ctx_tgt = ctx_tgt;
+
         // try speculative decoding
         if (ctx_tgt_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_NO) {
             try {
@@ -3345,6 +3350,9 @@ static std::list<common_prompt_checkpoint>::iterator select_checkpoint_victim(
                             /* .id_last  = */ slot.sampled,
                             /* .prompt   = */ &slot.spec_prompt,
                             /* .result   = */ &slot.spec_draft,
+                            /* .grammar  = */ &slot.task->params.sampling.grammar,
+                            /* .grammar_keys = */ &slot.task->params.sampling.grammar_keys,
+                            /* .grammar_keys_required = */ slot.task->params.sampling.grammar_keys_required,
                         };
 
                         drafting.push_back(&slot);

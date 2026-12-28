@@ -2314,7 +2314,10 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         {"-j", "--json-schema"}, "SCHEMA",
         "JSON schema to constrain generations (https://json-schema.org/), e.g. `{}` for any JSON object\nFor schemas w/ external $refs, use --grammar + example/json_schema_to_grammar.py instead",
         [](common_params & params, const std::string & value) {
-            params.sampling.grammar = {COMMON_GRAMMAR_TYPE_OUTPUT_FORMAT, json_schema_to_grammar(json::parse(value))};
+            const auto schema = json::parse(value);
+            params.sampling.grammar = {COMMON_GRAMMAR_TYPE_OUTPUT_FORMAT, json_schema_to_grammar(schema)};
+            common_json_schema_keys(schema, params.sampling.grammar_keys,
+                                    params.sampling.grammar_keys_required);
         }
     ).set_sampling());
     add_opt(common_arg(
@@ -2331,7 +2334,10 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
                 std::istreambuf_iterator<char>(),
                 std::back_inserter(schema)
             );
-            params.sampling.grammar = {COMMON_GRAMMAR_TYPE_OUTPUT_FORMAT, json_schema_to_grammar(json::parse(schema))};
+            const auto schema_json = json::parse(schema);
+            params.sampling.grammar = {COMMON_GRAMMAR_TYPE_OUTPUT_FORMAT, json_schema_to_grammar(schema_json)};
+            common_json_schema_keys(schema_json, params.sampling.grammar_keys,
+                                    params.sampling.grammar_keys_required);
         }
     ).set_sampling());
     add_opt(common_arg(
@@ -4368,6 +4374,41 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.speculative.types.insert(params.speculative.types.end(), types.begin(), types.end());
         }
     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_TYPE"));
+    add_opt(common_arg(
+        {"--spec-grammar-draft"},
+        {"--no-spec-grammar-draft"},
+        "draft JSON template/forced chains from the retained schema keys (grammar-as-a-drafter); "
+        "equivalent to adding 'grammar' to --spec-type, no draft model required",
+        [](common_params & params, bool value) {
+            auto & types = params.speculative.types;
+            const bool present = std::find(types.begin(), types.end(),
+                                           COMMON_SPECULATIVE_TYPE_GRAMMAR) != types.end();
+            if (value && !present) {
+                types.push_back(COMMON_SPECULATIVE_TYPE_GRAMMAR);
+            } else if (!value && present) {
+                types.erase(std::remove(types.begin(), types.end(),
+                                        COMMON_SPECULATIVE_TYPE_GRAMMAR), types.end());
+            }
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_GRAMMAR_DRAFT"));
+    add_opt(common_arg(
+        {"--spec-grammar-n-max"}, "N",
+        string_format("maximum number of tokens per grammar draft chain (default: %d)", params.speculative.grammar.n_max),
+        [](common_params & params, int value) {
+            if (value < 0 || value > 1024) {
+                throw std::invalid_argument("grammar n-max must be between 0 and 1024 inclusive");
+            }
+            params.speculative.grammar.n_max = value;
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}));
+    add_opt(common_arg(
+        {"--spec-grammar-close"},
+        {"--no-spec-grammar-close"},
+        "draft the closing '}' once all required schema keys are emitted (default: enabled)",
+        [](common_params & params, bool value) {
+            params.speculative.grammar.close = value;
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}));
     add_opt(common_arg(
         {"--spec-autotune"},
         {"--no-spec-autotune"},

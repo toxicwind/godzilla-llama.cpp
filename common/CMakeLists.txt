@@ -103,6 +103,8 @@ add_library(${TARGET}
     reasoning-budget.h
     sampling.cpp
     sampling.h
+    grammar-draft.cpp
+    grammar-draft.h
     speculative.cpp
     spec-tuner.cpp
     spec-tuner.h
