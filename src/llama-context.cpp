@@ -640,7 +640,8 @@ llama_context::llama_context(
         };
 
         memory.reset(model.create_memory(params_mem, cparams));
-        const ggml_type actual_tail_type = memory->get_kv_tail_type();
+        // encoder-only archs (bert/modern-bert) have no KV memory module
+        const ggml_type actual_tail_type = memory ? memory->get_kv_tail_type() : GGML_TYPE_COUNT;
         if ((cparams.kv_tail_tokens > 0 || cparams.kv_tail_tokens_swa > 0) &&
                 actual_tail_type == GGML_TYPE_COUNT) {
             throw std::runtime_error("KV tail cache did not report its resolved storage type");

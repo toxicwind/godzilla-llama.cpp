@@ -4413,9 +4413,11 @@ void llm_graph_context::build_pooling(
             } break;
         case LLAMA_POOLING_TYPE_RANK:
             {
-                if (arch == LLM_ARCH_MODERN_BERT) {
+                if (arch == LLM_ARCH_MODERN_BERT && hparams.pooling_type != LLAMA_POOLING_TYPE_CLS) {
                     // modern bert gte reranker builds mean first then applies prediction head and classifier
                     // https://github.com/huggingface/transformers/blob/main/src/transformers/models/modernbert/modular_modernbert.py#L1404-1411
+                    // sentence-transformers ModernBERT cross-encoders (e.g. Lupa/Ettin)
+                    // declare pooling_type=CLS in GGUF and pool the CLS token instead.
                     ggml_tensor * inp_mean = build_inp_mean();
                     cur = ggml_mul_mat(ctx0, ggml_cont(ctx0, ggml_transpose(ctx0, inp)), inp_mean);
                 } else {
