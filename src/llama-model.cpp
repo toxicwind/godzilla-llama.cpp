@@ -2878,6 +2878,24 @@ void llama_model_base::create_tensor_qkv(llama_layer & layer, int bid,
     }
 }
 
+llama_dflash_variant llama_model_dflash_variant(const llama_model * model) {
+    const auto * dflash = dynamic_cast<const llama_model_dflash *>(model);
+    if (dflash == nullptr) {
+        return LLAMA_DFLASH_VARIANT_NONE;
+    }
+
+    switch (dflash->variant) {
+        case llama_model_dflash::VARIANT_DFLASH:  return LLAMA_DFLASH_VARIANT_DFLASH;
+        case llama_model_dflash::VARIANT_DFLASH2: return LLAMA_DFLASH_VARIANT_DFLASH2;
+    }
+
+    return LLAMA_DFLASH_VARIANT_NONE;
+}
+
+int32_t llama_model_dflash_selector_top_k(const llama_model * model) {
+    return (int32_t) model->hparams.dflash_selector_top_k;
+}
+
 const int32_t * llama_model_target_layer_ids(const struct llama_model * model) {
     const auto & v = model->target_layer_ids;
     return v.empty() ? nullptr : v.data();

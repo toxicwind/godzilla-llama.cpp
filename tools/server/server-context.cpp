@@ -479,10 +479,14 @@ struct server_slot {
     }
 
     bool uses_dflash() const {
-        return task && std::find(
+        return task && (std::find(
                 task->params.speculative.types.begin(),
                 task->params.speculative.types.end(),
-                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task->params.speculative.types.end();
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task->params.speculative.types.end() ||
+            std::find(
+                task->params.speculative.types.begin(),
+                task->params.speculative.types.end(),
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) != task->params.speculative.types.end());
     }
 
     void add_token(const completion_token_output & token) {
@@ -1972,7 +1976,11 @@ private:
         const bool task_uses_dflash = std::find(
                 task.params.speculative.types.begin(),
                 task.params.speculative.types.end(),
-                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task.params.speculative.types.end();
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task.params.speculative.types.end() ||
+            std::find(
+                task.params.speculative.types.begin(),
+                task.params.speculative.types.end(),
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) != task.params.speculative.types.end();
         if (slot.can_speculate() && task_uses_dflash) {
             slot.adaptive_dm.configure(task.params.speculative);
             const int base_n_max = common_speculative_n_max(&task.params.speculative);
