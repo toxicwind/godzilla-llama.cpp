@@ -1248,6 +1248,21 @@ struct llama_model_dflash : public llama_model_base {
     void load_arch_hparams(llama_model_loader & ml) override;
     void load_arch_tensors(llama_model_loader & ml) override;
 
+    // DFlash2 is a variant of the same arch, detected by the selector head
+    enum variant_type {
+        VARIANT_DFLASH,
+        VARIANT_DFLASH2,
+    };
+
+    variant_type variant = VARIANT_DFLASH;
+
+    void load_tensors_dflash2();
+    void load_tensors_dflash2_conv();
+
+    // DFlash2 local conv + selector lattice (src/models/dflash2.cpp)
+    static ggml_tensor * build_dflash2_conv(llm_graph_context & g, ggml_tensor * hidden, ggml_tensor * dynamic, ggml_tensor * base, int side);
+    static void          build_dflash2_selector(llm_graph_context & g, const llama_model & model, ggml_tensor * tokens);
+
     template <bool is_enc>
     struct graph : public llm_graph_context {
         graph(const llama_model & model, const llm_graph_params & params);
