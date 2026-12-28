@@ -71,7 +71,7 @@ llama_model_muse_glimmer::graph::graph(const llama_model & model, const llm_grap
 
     ggml_tensor * inp_pos = build_inp_pos();
     auto * inp_attn = build_attn_inp_kv_iswa();
-    // godzilla: inp_out_ids buffer not allocated for this graph (assert in set_input); compute all rows
+    ggml_tensor * inp_out_ids = build_inp_out_ids();
 
     const float kq_scale = 1.0f / sqrtf(float(n_embd_head));
 
@@ -119,6 +119,12 @@ llama_model_muse_glimmer::graph::graph(const llama_model & model, const llm_grap
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
             cb(cur, "attn_out", il);
 
+
+            if (il == n_layer - 1 && inp_out_ids) {
+                cur      = ggml_get_rows(ctx0, cur,      inp_out_ids);
+                attn_inp = ggml_get_rows(ctx0, attn_inp, inp_out_ids);
+                inpSA    = ggml_get_rows(ctx0, inpSA,    inp_out_ids);
+            }
 
             // gate = wqkv_gate @ attn_inp (from pre-attn hidden state)
             ggml_tensor * gate = build_lora_mm(model.layers[il].wqkv_gate, attn_inp);
