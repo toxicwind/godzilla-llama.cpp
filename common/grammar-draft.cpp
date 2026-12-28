@@ -403,21 +403,45 @@ bool common_grammar_draft_chain_for(const std::string & history_tail,
             }
         }
 
+        // Pretty-print style detection: Glimmer (and most chat models) emit
+        // "{\n  \"key\": ...,\n  \"key2\": ...\n}" — compact chains get
+        // rejected at the first whitespace token (measured 33% acceptance,
+        // wall-negative). Mirror the observed style instead.
+        const std::string span = history_tail.substr(i);
+        std::string indent;
+        bool pretty = false;
+        {
+            const size_t nl = span.find("\n");
+            if (nl != std::string::npos) {
+                size_t j = nl + 1;
+                while (j < span.size() && span[j] == ' ') { ++j; }
+                if (j > nl + 1 && j < span.size() && span[j] == '"') {
+                    pretty = true;
+                    indent = span.substr(nl + 1, j - nl - 1);
+                }
+            }
+        }
+        const bool tail_is_ws = !history_tail.empty() && is_ws(history_tail.back());
+
         switch (grammar.state()) {
             case COMMON_JSON_GRAMMAR_EXPECT_KEY:
                 // after ',': state-derived next key (anti-shadowing)
                 if (next_key != nullptr) {
-                    out.text = " \"" + json_escape_key(*next_key) + "\": ";
+                    out.text = pretty && !tail_is_ws
+                        ? "\n" + indent + "\"" + json_escape_key(*next_key) + "\": "
+                        : " \"" + json_escape_key(*next_key) + "\": ";
                     return true;
                 }
                 return false;
             case COMMON_JSON_GRAMMAR_EXPECT_KEY_OR_END:
                 if (next_key != nullptr) {
-                    out.text = "\"" + json_escape_key(*next_key) + "\": ";
+                    out.text = pretty && !tail_is_ws
+                        ? "\n" + indent + "\"" + json_escape_key(*next_key) + "\": "
+                        : "\"" + json_escape_key(*next_key) + "\": ";
                     return true;
                 }
                 if (close && all_required_emitted) {
-                    out.text = "}";
+                    out.text = pretty && !tail_is_ws ? "\n}" : "}";
                     return true;
                 }
                 return false;
@@ -425,7 +449,7 @@ bool common_grammar_draft_chain_for(const std::string & history_tail,
             case COMMON_JSON_GRAMMAR_IN_NUMBER: // unterminated but complete number value
                 if (close && all_required_emitted &&
                     (grammar.state() != COMMON_JSON_GRAMMAR_IN_NUMBER || grammar.number_complete())) {
-                    out.text = "}";
+                    out.text = pretty && !tail_is_ws ? "\n}" : "}";
                     return true;
                 }
                 return false;
