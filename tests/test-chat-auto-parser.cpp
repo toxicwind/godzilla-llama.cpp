@@ -106,6 +106,7 @@ int main(int argc, char * argv[]) {
     t.test("standard_json_tools", test_standard_json_tools_formats);
     t.test("normalize_quotes_to_json", test_normalize_quotes_to_json);
     t.test("tagged_args_embedded_quotes", test_tagged_args_with_embedded_quotes);
+    t.test("tagged_nullable_string_arg", test_tagged_nullable_string_arg);
     t.test("role_markers_all_templates", test_role_markers_all_templates);
 
     return t.summary();
