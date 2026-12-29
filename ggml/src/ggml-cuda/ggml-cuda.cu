@@ -1268,13 +1268,79 @@ static bool ggml_backend_buft_is_cuda_host(ggml_backend_buffer_type_t buft) {
     return buft->iface.get_name == ggml_backend_cuda_host_buffer_type_name;
 }
 
+// Pinned host buffer reuse pool to avoid cold cudaMallocHost/cudaFreeHost stalls
+// (measured 3.96x slower / 13.79ms vs 3.48ms at 46.86MB on Ryzen 7 8700F + sm_86).
+struct ggml_cuda_pinned_pool_entry {
+    void * ptr;
+    size_t capacity;
+};
+struct ggml_cuda_pinned_pool {
+    std::mutex mu;
+    std::vector<ggml_cuda_pinned_pool_entry> free_list;
+    std::unordered_map<void *, size_t> active_caps;
+    size_t total_free_bytes = 0;
+    static constexpr size_t MAX_ENTRIES = 16;
+    static constexpr size_t MAX_TOTAL_BYTES = 256ull * 1024 * 1024;
+};
+static ggml_cuda_pinned_pool & ggml_cuda_get_pinned_pool() {
+    static ggml_cuda_pinned_pool pool;
+    return pool;
+}
+
 static void ggml_backend_cuda_host_buffer_free_buffer(ggml_backend_buffer_t buffer) {
-    CUDA_CHECK(cudaFreeHost(buffer->context));
+    void * ptr = buffer->context;
+    if (ptr == nullptr) {
+        return;
+    }
+    auto & pool = ggml_cuda_get_pinned_pool();
+    std::lock_guard<std::mutex> lock(pool.mu);
+    size_t cap = buffer->size;
+    auto it = pool.active_caps.find(ptr);
+    if (it != pool.active_caps.end()) {
+        cap = it->second;
+        pool.active_caps.erase(it);
+    }
+    if (cap <= ggml_cuda_pinned_pool::MAX_TOTAL_BYTES / 2) {
+        while (!pool.free_list.empty() &&
+               (pool.free_list.size() >= ggml_cuda_pinned_pool::MAX_ENTRIES ||
+                pool.total_free_bytes + cap > ggml_cuda_pinned_pool::MAX_TOTAL_BYTES)) {
+            auto old = pool.free_list.front();
+            pool.free_list.erase(pool.free_list.begin());
+            pool.total_free_bytes -= old.capacity;
+            CUDA_CHECK(cudaFreeHost(old.ptr));
+        }
+        pool.free_list.push_back({ptr, cap});
+        pool.total_free_bytes += cap;
+        return;
+    }
+    CUDA_CHECK(cudaFreeHost(ptr));
 }
 
 static void * ggml_cuda_host_malloc(size_t size) {
     if (getenv("GGML_CUDA_NO_PINNED") != nullptr) {
         return nullptr;
+    }
+
+    {
+        auto & pool = ggml_cuda_get_pinned_pool();
+        std::lock_guard<std::mutex> lock(pool.mu);
+        int best = -1;
+        size_t best_cap = SIZE_MAX;
+        for (size_t i = 0; i < pool.free_list.size(); ++i) {
+            const size_t c = pool.free_list[i].capacity;
+            if (c >= size && c < best_cap && (c <= size * 2 || c <= 1024 * 1024)) {
+                best = (int)i;
+                best_cap = c;
+            }
+        }
+        if (best >= 0) {
+            void * ptr = pool.free_list[best].ptr;
+            const size_t cap = pool.free_list[best].capacity;
+            pool.total_free_bytes -= cap;
+            pool.free_list.erase(pool.free_list.begin() + best);
+            pool.active_caps[ptr] = cap;
+            return ptr;
+        }
     }
 
     void * ptr = nullptr;
@@ -1287,6 +1353,11 @@ static void * ggml_cuda_host_malloc(size_t size) {
         return nullptr;
     }
 
+    {
+        auto & pool = ggml_cuda_get_pinned_pool();
+        std::lock_guard<std::mutex> lock(pool.mu);
+        pool.active_caps[ptr] = size;
+    }
     return ptr;
 }
 
@@ -2555,7 +2626,26 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
 }
 
 static const void * ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
-    return cgraph->nodes[0];
+    if (cgraph == nullptr || cgraph->n_nodes <= 0) {
+        return nullptr;
+    }
+    // Include node count and key tensor shapes so alternating speculative verify/draft
+    // batch sizes (ne11=1,2,3,4,8) each keep their own cached cudaGraphExec_t instead
+    // of resetting warmup_complete on every shape switch.
+    uint64_t h = (uint64_t)(uintptr_t)cgraph->nodes[0];
+    auto mix = [&](uint64_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    };
+    mix((uint64_t)cgraph->n_nodes);
+    const int idxs[3] = { 0, cgraph->n_nodes / 2, cgraph->n_nodes - 1 };
+    for (int idx : idxs) {
+        const ggml_tensor * n = cgraph->nodes[idx];
+        mix((uint64_t)n->op);
+        for (int d = 0; d < GGML_MAX_DIMS; ++d) {
+            mix((uint64_t)n->ne[d]);
+        }
+    }
+    return (const void *)(uintptr_t)h;
 }
 
 static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph) {
