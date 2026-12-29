@@ -5878,4 +5878,65 @@ extern "C" GGML_BACKEND_API bool godzilla_cuda_argmax_f32_rows(
     return err == cudaSuccess;
 }
 
+extern "C" GGML_BACKEND_API void * godzilla_cuda_alloc_dev(
+        ggml_backend_t backend,
+        size_t nbytes) {
+    if (!backend || nbytes == 0 || !ggml_backend_is_cuda(backend)) {
+        return nullptr;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    ggml_cuda_set_device(cuda_ctx->device);
+    void * ptr = nullptr;
+    if (cudaMalloc(&ptr, nbytes) != cudaSuccess) {
+        return nullptr;
+    }
+    return ptr;
+}
+
+extern "C" GGML_BACKEND_API void godzilla_cuda_free_dev(
+        ggml_backend_t backend,
+        void * ptr) {
+    if (!ptr) {
+        return;
+    }
+    if (backend && ggml_backend_is_cuda(backend)) {
+        ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+        ggml_cuda_set_device(cuda_ctx->device);
+    }
+    cudaFree(ptr);
+}
+
+extern "C" GGML_BACKEND_API bool godzilla_cuda_copy2d_d2d(
+        ggml_backend_t backend,
+        const void * src_dev,
+        size_t src_pitch,
+        void * dst_dev,
+        size_t dst_pitch,
+        size_t width_bytes,
+        size_t height) {
+    if (!backend || !src_dev || !dst_dev || width_bytes == 0 || height == 0 || !ggml_backend_is_cuda(backend)) {
+        fprintf(stderr, "godzilla_cuda_copy2d_d2d bad args: backend=%p is_cuda=%d src=%p dst=%p w=%zu h=%zu\n",
+                (void*)backend, backend ? (int)ggml_backend_is_cuda(backend) : -1, src_dev, dst_dev, width_bytes, height);
+        return false;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    cudaStream_t stream = cuda_ctx->stream();
+    const cudaError_t err = cudaMemcpy2DAsync(
+        dst_dev, dst_pitch, src_dev, src_pitch, width_bytes, height, cudaMemcpyDeviceToDevice, stream);
+    if (err != cudaSuccess) {
+        fprintf(stderr, "godzilla_cuda_copy2d_d2d cudaMemcpy2DAsync failed: %s (src=%p dst=%p sp=%zu dp=%zu w=%zu h=%zu)\n",
+                cudaGetErrorString(err), src_dev, dst_dev, src_pitch, dst_pitch, width_bytes, height);
+        return false;
+    }
+    return true;
+}
+
+extern "C" GGML_BACKEND_API bool godzilla_cuda_sync_backend(ggml_backend_t backend) {
+    if (!backend || !ggml_backend_is_cuda(backend)) {
+        return false;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    return cudaStreamSynchronize(cuda_ctx->stream()) == cudaSuccess;
+}
+
 GGML_BACKEND_DL_IMPL(ggml_backend_cuda_reg)

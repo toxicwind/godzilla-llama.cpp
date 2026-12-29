@@ -100,6 +100,7 @@ ggml_tensor * llama_model_dflash::graph<true>::build_inp_embd_enc() const {
     ggml_set_input(inp_target->embd);
 
     ggml_tensor * cur = inp_target->embd;
+    res->t_inp_embd = cur;
     cb(cur, "inp_embd", -1);
 
     res->add_input(std::move(inp_target));
@@ -156,6 +157,7 @@ llama_model_dflash::graph<false>::graph(const llama_model & model, const llm_gra
         ggml_set_input(inp->embd);
 
         ggml_tensor * inp_g = inp->embd;
+        res->t_inp_embd = inp_g;
         cb(inp_g, "inp_g_embeddings", -1);
 
         res->add_input(std::move(inp));

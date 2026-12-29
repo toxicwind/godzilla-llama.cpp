@@ -115,6 +115,10 @@ struct llama_context {
     void set_embeddings (bool value);
     void set_embeddings_nextn(bool value, bool masked);
     void set_embeddings_layer_inp(uint32_t lid, bool enable);
+    void set_embeddings_layer_inp_dev(bool enable);
+    void * get_embeddings_layer_inp_dev();
+    void * get_embeddings_nextn_dev();
+    void set_dflash_dev_src(const void * dev_ptr, size_t row_floats, size_t row_offset);
     void set_nextn_layer_offset(int32_t offset);
     void set_causal_attn(bool value);
     void set_warmup(bool value);
@@ -304,6 +308,18 @@ private:
     // host buffers for output layer input embeddings, per layer
     // populated when cparams.output_layer_inp[il] is true
     std::vector<buffer_view<float>> embd_layer_inp;
+
+    // Wave 4: LLAMA_DFLASH_DEV device-resident buffers for zero-PCIe DFlash handoff
+    std::vector<uint32_t> layer_inp_dev_ids;
+    void *         layer_inp_dev         = nullptr;
+    size_t         layer_inp_dev_bytes   = 0;
+    ggml_backend_t layer_inp_dev_backend = nullptr;
+    void *         h_nextn_dev           = nullptr;
+    size_t         h_nextn_dev_bytes     = 0;
+    ggml_backend_t h_nextn_dev_backend   = nullptr;
+    const void *   dflash_dev_src            = nullptr;
+    size_t         dflash_dev_src_row_floats = 0;
+    size_t         dflash_dev_src_row_offset = 0;
 
     struct sampling_info {
         // !samplers.empty() to check if any samplers are active

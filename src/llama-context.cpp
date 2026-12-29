@@ -793,6 +793,13 @@ llama_context::llama_context(
     }
 }
 
+#ifdef GGML_USE_CUDA
+extern "C" void * godzilla_cuda_alloc_dev(ggml_backend_t backend, size_t nbytes);
+extern "C" void   godzilla_cuda_free_dev(ggml_backend_t backend, void * ptr);
+extern "C" bool   godzilla_cuda_copy2d_d2d(ggml_backend_t backend, const void * src_dev, size_t src_pitch, void * dst_dev, size_t dst_pitch, size_t width_bytes, size_t height);
+extern "C" bool   godzilla_cuda_sync_backend(ggml_backend_t backend);
+#endif
+
 llama_context::~llama_context() {
     if (!model.hparams.no_alloc) {
         for (size_t i = 0; i < backend_ptrs.size(); ++i) {
@@ -810,6 +817,18 @@ llama_context::~llama_context() {
             }
         }
     }
+#ifdef GGML_USE_CUDA
+    if (layer_inp_dev) {
+        godzilla_cuda_free_dev(layer_inp_dev_backend, layer_inp_dev);
+        layer_inp_dev = nullptr;
+        layer_inp_dev_bytes = 0;
+    }
+    if (h_nextn_dev) {
+        godzilla_cuda_free_dev(h_nextn_dev_backend, h_nextn_dev);
+        h_nextn_dev = nullptr;
+        h_nextn_dev_bytes = 0;
+    }
+#endif
     ggml_opt_free(opt_ctx);
 }
 
@@ -1489,9 +1508,38 @@ void llama_context::set_embeddings_layer_inp(uint32_t lid, bool enable) {
     GGML_ASSERT(lid < model.hparams.n_layer());
 
     cparams.embeddings_layer_inp[lid] = enable;
+    auto it = std::find(layer_inp_dev_ids.begin(), layer_inp_dev_ids.end(), lid);
+    if (enable && it == layer_inp_dev_ids.end()) {
+        layer_inp_dev_ids.push_back(lid);
+    } else if (!enable && it != layer_inp_dev_ids.end()) {
+        layer_inp_dev_ids.erase(it);
+    }
 
     // note: without this reserve, the draft acceptance drops to zero. not sure why - this is unexpected
     sched_need_reserve = true;
+}
+
+void llama_context::set_embeddings_layer_inp_dev(bool enable) {
+    cparams.embeddings_layer_inp_dev = enable;
+}
+
+void * llama_context::get_embeddings_layer_inp_dev() {
+#ifdef GGML_USE_CUDA
+    if (layer_inp_dev && layer_inp_dev_backend) {
+        godzilla_cuda_sync_backend(layer_inp_dev_backend);
+    }
+#endif
+    return layer_inp_dev;
+}
+
+void * llama_context::get_embeddings_nextn_dev() {
+    return h_nextn_dev;
+}
+
+void llama_context::set_dflash_dev_src(const void * dev_ptr, size_t row_floats, size_t row_offset) {
+    dflash_dev_src            = dev_ptr;
+    dflash_dev_src_row_floats = row_floats;
+    dflash_dev_src_row_offset = row_offset;
 }
 
 void llama_context::set_nextn_layer_offset(int32_t offset) {
@@ -1700,7 +1748,30 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         //const auto t_start_us = ggml_time_us();
 
         // FIXME this call causes a crash if any model inputs were not used in the graph and were therefore not allocated
-        res->set_inputs(&ubatch);
+#ifdef GGML_USE_CUDA
+        if (dflash_dev_src != nullptr && ubatch.embd != nullptr && res->t_inp_embd != nullptr) {
+            llama_ubatch ub_copy = ubatch;
+            ub_copy.embd = nullptr;
+            res->set_inputs(&ub_copy);
+
+            const size_t row_bytes = dflash_dev_src_row_floats * sizeof(float);
+            GGML_ASSERT((size_t) res->t_inp_embd->ne[0] == dflash_dev_src_row_floats);
+            ggml_backend_t backend_inp = ggml_backend_sched_get_tensor_backend(sched.get(), res->t_inp_embd);
+            if (!backend_inp || ggml_backend_dev_type(ggml_backend_get_device(backend_inp)) != GGML_BACKEND_DEVICE_TYPE_GPU) {
+                backend_inp = backend_ptrs.empty() ? nullptr : backend_ptrs[0];
+            }
+            const char * src_ptr = (const char *) dflash_dev_src + dflash_dev_src_row_offset * row_bytes;
+            const bool ok = godzilla_cuda_copy2d_d2d(
+                backend_inp, src_ptr, row_bytes, res->t_inp_embd->data, row_bytes, row_bytes, ubatch.n_tokens);
+            GGML_ASSERT(ok && "godzilla_cuda_copy2d_d2d failed for DFlash dev input");
+            dflash_dev_src            = nullptr;
+            dflash_dev_src_row_floats = 0;
+            dflash_dev_src_row_offset = 0;
+        } else
+#endif
+        {
+            res->set_inputs(&ubatch);
+        }
 
         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
     }
@@ -1739,17 +1810,34 @@ int llama_context::encode(const llama_batch & batch_inp) {
     const int64_t n_embd = hparams.n_embd_inp_enc();
     const int64_t n_vocab = model.vocab.n_tokens();
 
-    // note: during encode, we always pass the full sequence starting from pos = 0
-    if (!balloc->init(batch_inp, model.vocab, nullptr, n_embd, cparams.kv_unified ? LLAMA_MAX_SEQ : cparams.n_seq_max, true)) {
-        LLAMA_LOG_ERROR("%s: failed to initialize batch\n", __func__);
-        return -1;
+    llama_ubatch ubatch = {};
+    uint32_t n_tokens = 0;
+#ifdef GGML_USE_CUDA
+    static float s_dflash_dev_marker = 0.0f;
+    if (dflash_dev_src != nullptr && batch_inp.embd != nullptr && batch_inp.token == nullptr &&
+            batch_inp.pos == nullptr && batch_inp.n_seq_id == nullptr && batch_inp.seq_id == nullptr) {
+        // Wave 4: zero-alloc, zero-CPU-memcpy ubatch for D2D DFlash encoder input
+        n_tokens = (uint32_t) batch_inp.n_tokens;
+        ubatch.n_tokens     = n_tokens;
+        ubatch.n_seq_tokens = n_tokens;
+        ubatch.n_seqs       = 1;
+        ubatch.n_seqs_unq   = 1;
+        ubatch.n_pos        = 1;
+        ubatch.embd         = &s_dflash_dev_marker;
+    } else
+#endif
+    {
+        // note: during encode, we always pass the full sequence starting from pos = 0
+        if (!balloc->init(batch_inp, model.vocab, nullptr, n_embd, cparams.kv_unified ? LLAMA_MAX_SEQ : cparams.n_seq_max, true)) {
+            LLAMA_LOG_ERROR("%s: failed to initialize batch\n", __func__);
+            return -1;
+        }
+        n_tokens = balloc->get_n_tokens();
+
+        // [TAG_NO_CACHE_PAD]
+        // TODO: add new split mode where we pad the input sequences so that ubatch.equal_seqs == true
+        ubatch = balloc->split_simple(n_tokens);
     }
-
-    const uint32_t n_tokens = balloc->get_n_tokens();
-
-    // [TAG_NO_CACHE_PAD]
-    // TODO: add new split mode where we pad the input sequences so that ubatch.equal_seqs == true
-    const llama_ubatch ubatch = balloc->split_simple(n_tokens);
 
     // micro-batching is not possible for non-causal encoding, so we process the batch in a single shot
     GGML_ASSERT(cparams.n_ubatch >= n_tokens && "encoder requires n_ubatch >= n_tokens");
@@ -1872,8 +1960,33 @@ int llama_context::encode(const llama_batch & batch_inp) {
         GGML_ASSERT(backend_h != nullptr);
 
         const uint32_t n_embd = hparams.n_embd_out();
-        GGML_ASSERT(n_tokens*n_embd <= (int64_t) embd_nextn.size);
-        ggml_backend_tensor_get_async(backend_h, t_h_nextn, embd_nextn.data, 0, n_tokens*n_embd*sizeof(float));
+#ifdef GGML_USE_CUDA
+        if (cparams.embeddings_layer_inp_dev) {
+            const size_t need_bytes = (size_t) n_tokens * n_embd * sizeof(float);
+            if (need_bytes > h_nextn_dev_bytes || h_nextn_dev_backend != backend_h) {
+                if (h_nextn_dev) {
+                    godzilla_cuda_free_dev(h_nextn_dev_backend, h_nextn_dev);
+                }
+                const size_t alloc_bytes = (size_t) cparams.n_batch * n_embd * sizeof(float);
+                h_nextn_dev = godzilla_cuda_alloc_dev(backend_h, std::max(alloc_bytes, need_bytes));
+                h_nextn_dev_bytes = h_nextn_dev ? std::max(alloc_bytes, need_bytes) : 0;
+                h_nextn_dev_backend = backend_h;
+            }
+            if (h_nextn_dev && ggml_is_contiguous(t_h_nextn)) {
+                const size_t row_bytes = (size_t) n_embd * sizeof(float);
+                const bool ok = godzilla_cuda_copy2d_d2d(
+                    backend_h, t_h_nextn->data, row_bytes, h_nextn_dev, row_bytes, row_bytes, (size_t) n_tokens);
+                GGML_ASSERT(ok && "godzilla_cuda_copy2d_d2d failed for h_nextn_dev");
+            } else {
+                GGML_ASSERT(n_tokens*n_embd <= (int64_t) embd_nextn.size);
+                ggml_backend_tensor_get_async(backend_h, t_h_nextn, embd_nextn.data, 0, need_bytes);
+            }
+        } else
+#endif
+        {
+            GGML_ASSERT(n_tokens*n_embd <= (int64_t) embd_nextn.size);
+            ggml_backend_tensor_get_async(backend_h, t_h_nextn, embd_nextn.data, 0, n_tokens*n_embd*sizeof(float));
+        }
     }
 
     // TODO: hacky solution
@@ -2611,6 +2724,44 @@ uint32_t llama_context::output_reserve(int32_t n_outputs) {
 }
 
 void llama_context::extract_layer_inputs(const llm_graph_result * res, size_t token_offset, size_t n_tokens) {
+#ifdef GGML_USE_CUDA
+    if (cparams.embeddings_layer_inp_dev && !layer_inp_dev_ids.empty()) {
+        const size_t K = layer_inp_dev_ids.size();
+        ggml_tensor * t0 = res->get_layer_inp((int) layer_inp_dev_ids[0]);
+        if (t0 && ggml_is_contiguous(t0)) {
+            const size_t nbytes0    = ggml_nbytes(t0);
+            const size_t nfloats0   = nbytes0 / sizeof(float);
+            GGML_ASSERT(n_tokens > 0 && nfloats0 % n_tokens == 0);
+            const size_t row_floats = nfloats0 / n_tokens;
+            const size_t row_bytes  = row_floats * sizeof(float);
+            const size_t enc_bytes  = K * row_bytes;
+            const size_t need_bytes = (token_offset + n_tokens) * enc_bytes;
+            ggml_backend_t backend0 = ggml_backend_sched_get_tensor_backend(sched.get(), t0);
+            if (backend0 && (need_bytes > layer_inp_dev_bytes || layer_inp_dev_backend != backend0)) {
+                if (layer_inp_dev) {
+                    godzilla_cuda_free_dev(layer_inp_dev_backend, layer_inp_dev);
+                }
+                const size_t alloc_bytes = std::max(need_bytes, (size_t) cparams.n_batch * enc_bytes);
+                layer_inp_dev = godzilla_cuda_alloc_dev(backend0, alloc_bytes);
+                layer_inp_dev_bytes = layer_inp_dev ? alloc_bytes : 0;
+                layer_inp_dev_backend = backend0;
+            }
+            if (layer_inp_dev) {
+                for (size_t k = 0; k < K; ++k) {
+                    ggml_tensor * t = res->get_layer_inp((int) layer_inp_dev_ids[k]);
+                    GGML_ASSERT(t && ggml_is_contiguous(t));
+                    ggml_backend_t backend = ggml_backend_sched_get_tensor_backend(sched.get(), t);
+                    GGML_ASSERT(backend == layer_inp_dev_backend);
+                    char * dst = (char *) layer_inp_dev + token_offset * enc_bytes + k * row_bytes;
+                    const bool ok = godzilla_cuda_copy2d_d2d(
+                        backend, t->data, row_bytes, dst, enc_bytes, row_bytes, n_tokens);
+                    GGML_ASSERT(ok && "godzilla_cuda_copy2d_d2d failed for layer_inp_dev");
+                }
+                return;
+            }
+        }
+    }
+#endif
     for (uint32_t il = 0; il < cparams.embeddings_layer_inp.size(); ++il) {
         if (!cparams.embeddings_layer_inp[il]) {
             continue;
@@ -4351,6 +4502,22 @@ void llama_set_embeddings_nextn(llama_context * ctx, bool value, bool masked) {
 
 void llama_set_embeddings_layer_inp(llama_context * ctx, uint32_t lid, bool value) {
     ctx->set_embeddings_layer_inp(lid, value);
+}
+
+void llama_set_embeddings_layer_inp_dev(llama_context * ctx, bool value) {
+    ctx->set_embeddings_layer_inp_dev(value);
+}
+
+void * llama_get_embeddings_layer_inp_dev(llama_context * ctx) {
+    return ctx->get_embeddings_layer_inp_dev();
+}
+
+void * llama_get_embeddings_nextn_dev(llama_context * ctx) {
+    return ctx->get_embeddings_nextn_dev();
+}
+
+void llama_set_dflash_dev_src(llama_context * ctx, const void * dev_ptr, size_t row_floats, size_t row_offset) {
+    ctx->set_dflash_dev_src(dev_ptr, row_floats, row_offset);
 }
 
 void llama_set_nextn_layer_offset(llama_context * ctx, int32_t offset) {

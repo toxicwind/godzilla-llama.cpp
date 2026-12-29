@@ -50,6 +50,7 @@ struct llama_cparams {
     bool pipeline_parallel;
 
     std::vector<bool> embeddings_layer_inp; // [n_layer()] extract input embeddings for layer
+    bool embeddings_layer_inp_dev = false;  // Wave 4: keep layer_inp & h_nextn on device (D2D)
 
     enum llama_context_type ctx_type;
     enum llama_pooling_type pooling_type;

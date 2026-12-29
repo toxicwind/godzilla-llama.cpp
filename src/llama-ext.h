@@ -116,6 +116,12 @@ LLAMA_API void llama_set_embeddings_layer_inp(struct llama_context * ctx, uint32
 // LLAMA_API float * llama_get_embeddings(struct llama_context * ctx);
 LLAMA_API float * llama_get_embeddings_layer_inp(struct llama_context * ctx, uint32_t lid);
 
+// Wave 4: LLAMA_DFLASH_DEV device-to-device target feature & encoder output handoff
+LLAMA_API void   llama_set_embeddings_layer_inp_dev(struct llama_context * ctx, bool value);
+LLAMA_API void * llama_get_embeddings_layer_inp_dev(struct llama_context * ctx);
+LLAMA_API void * llama_get_embeddings_nextn_dev(struct llama_context * ctx);
+LLAMA_API void   llama_set_dflash_dev_src(struct llama_context * ctx, const void * dev_ptr, size_t row_floats, size_t row_offset);
+
 LLAMA_API llama_context * llama_get_ctx_other(struct llama_context * ctx);
 
 //
