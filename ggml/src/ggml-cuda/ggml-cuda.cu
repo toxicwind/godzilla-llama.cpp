@@ -1888,6 +1888,10 @@ static bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
     return use_mul_mat_vec_q;
 }
 
+extern "C" bool   godzilla_mmq_few_should_use(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst, int cc);
+extern "C" size_t godzilla_mmq_few_scratch_bytes(const ggml_tensor * src0, const ggml_tensor * src1);
+extern "C" void   godzilla_mmq_few_compute(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, void * scratch_q8_1, cudaStream_t stream);
+
 static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
     GGML_TENSOR_BINARY_OP_LOCALS
 
@@ -1917,6 +1921,12 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     }
     if (ggml_cuda_should_use_mmf(src0->type, cc, warp_size, src0->ne, src0->nb, ne11, /*mul_mat_id =*/ false)) {
         ggml_cuda_mul_mat_f(ctx, src0, src1, nullptr, dst);
+        return;
+    }
+    if (godzilla_mmq_few_should_use(src0, src1, dst, cc)) {
+        const size_t nbytes = godzilla_mmq_few_scratch_bytes(src0, src1);
+        ggml_cuda_pool_alloc<uint8_t> scratch(ctx.pool(), nbytes);
+        godzilla_mmq_few_compute(src0, src1, dst, scratch.get(), ctx.stream());
         return;
     }
     if (ggml_cuda_should_use_mmvq(src0->type, cc, ne11)) {
