@@ -6061,6 +6061,77 @@ static void test_msg_diffs_compute() {
     }
 }
 
+
+static void test_muse_glimmer_null_coercion() {
+    const std::string tmpl_src = R"JINJA(
+{%- if tools %}{{ tools | tojson }}{%- endif -%}
+<|start|>system<|message|>You are a helpful assistant.<|eom|>
+{%- for message in messages %}
+<|start|>{{ message.role }}<|message|>{{ message.content }}<|eom|>
+{%- endfor %}
+{%- if add_generation_prompt %}<|start|>assistant{%- endif %}
+<atem:function_calls>
+)JINJA";
+    auto tmpls = common_chat_templates_init(nullptr, tmpl_src);
+    common_chat_templates_inputs inputs;
+    common_chat_msg user_msg;
+    user_msg.role = "user";
+    user_msg.content = "create an event";
+    inputs.messages = { user_msg };
+    inputs.add_generation_prompt = true;
+    inputs.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
+    inputs.tools = {
+        {
+            "create_event",
+            "Create a calendar event",
+            R"({
+                "type": "object",
+                "properties": {
+                    "location": { "type": ["string", "null"] }
+                },
+                "required": ["location"]
+            })",
+        }
+    };
+    common_chat_params params = common_chat_templates_apply(tmpls.get(), inputs);
+    auto make_out = [](const std::string & val) {
+        return " to=create_event<|message|>"
+               "<atem:function_calls>\n"
+               "<atem:invoke name=\"create_event\">\n"
+               "<atem:parameter name=\"location\">" + val + "</atem:parameter>\n"
+               "</atem:invoke>\n"
+               "</atem:function_calls>";
+    };
+    auto check_val = [&](const std::string & raw, const std::string & label) -> json {
+        common_chat_parser_params parse_params;
+        parse_params.format = params.format;
+        parse_params.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
+        parse_params.parser.load(params.parser);
+        parse_params.generation_prompt = params.generation_prompt;
+        auto msg = common_chat_parse(make_out(raw), false, parse_params);
+        if (msg.tool_calls.size() != 1) {
+            throw std::runtime_error("test_muse_glimmer_null_coercion(" + label + "): expected 1 tool call, got " + std::to_string(msg.tool_calls.size()));
+        }
+        return json::parse(msg.tool_calls[0].arguments).at("location");
+    };
+    json v_null = check_val("null", "null");
+    if (!v_null.is_null()) {
+        throw std::runtime_error("test_muse_glimmer_null_coercion: expected JSON null, got " + v_null.dump());
+    }
+    json v_room = check_val("Room 4B", "Room 4B");
+    if (!v_room.is_string() || v_room.get<std::string>() != "Room 4B") {
+        throw std::runtime_error("test_muse_glimmer_null_coercion: expected string Room 4B, got " + v_room.dump());
+    }
+    json v_nullx = check_val("nullx", "nullx");
+    if (!v_nullx.is_string() || v_nullx.get<std::string>() != "nullx") {
+        throw std::runtime_error("test_muse_glimmer_null_coercion: expected string nullx, got " + v_nullx.dump());
+    }
+    if (params.grammar.find("atem-arg-string") == std::string::npos) {
+        throw std::runtime_error("test_muse_glimmer_null_coercion: grammar missing atem-arg-string rule");
+    }
+    std::cout << "[muse-glimmer-null-coercion] PASS (null->null, Room 4B->str, nullx->str, grammar ok)\n";
+}
+
 int main(int argc, char ** argv) {
     bool detailed_debug    = false;
     bool only_run_filtered = false;
@@ -6085,6 +6156,7 @@ int main(int argc, char ** argv) {
 
     if (only_run_filtered) {
         test_template_output_peg_parsers(detailed_debug);
+        test_muse_glimmer_null_coercion();
         std::cout << "\n[chat] All template tests passed!" << '\n';
         return 0;
     }
@@ -6143,6 +6215,7 @@ int main(int argc, char ** argv) {
         test_reasoning_budget_tokens_per_request();
         test_reasoning_budget_message_per_request();
         test_template_output_peg_parsers(detailed_debug);
+        test_muse_glimmer_null_coercion();
         std::cout << "\n[chat] All tests passed!" << '\n';
     }
     return 0;

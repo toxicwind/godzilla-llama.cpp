@@ -2777,7 +2777,43 @@ static common_chat_params common_chat_params_init_muse_glimmer(const common_chat
         }
         if (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE) {
             const std::string close_param = "</atem:parameter>";
-            auto string_value = p.ac(p.tool_arg_string_value(p.until(close_param)) + p.tool_arg_close(p.literal(close_param)), close_param);
+            auto string_value = p.rule("atem-arg-string",
+                p.ac(p.tool_arg_string_value(p.until(close_param)) + p.tool_arg_close(p.literal(close_param)), close_param));
+            auto collect_types = [](const json & s, bool & has_str, bool & has_obj, bool & has_arr, bool & has_num, bool & has_bool, bool & has_null) {
+                auto walk = [&](auto && self, const json & node) -> void {
+                    if (!node.is_object()) {
+                        return;
+                    }
+                    if (node.contains("type")) {
+                        const auto & t = node.at("type");
+                        auto mark = [&](const std::string & name) {
+                            if (name == "string") { has_str = true; }
+                            else if (name == "object") { has_obj = true; }
+                            else if (name == "array") { has_arr = true; }
+                            else if (name == "number" || name == "integer") { has_num = true; }
+                            else if (name == "boolean") { has_bool = true; }
+                            else if (name == "null") { has_null = true; }
+                        };
+                        if (t.is_string()) {
+                            mark(t.get<std::string>());
+                        } else if (t.is_array()) {
+                            for (const auto & item : t) {
+                                if (item.is_string()) {
+                                    mark(item.get<std::string>());
+                                }
+                            }
+                        }
+                    }
+                    for (const char * key : { "oneOf", "anyOf" }) {
+                        if (node.contains(key) && node.at(key).is_array()) {
+                            for (const auto & alt : node.at(key)) {
+                                self(self, alt);
+                            }
+                        }
+                    }
+                };
+                walk(walk, s);
+            };
             auto tool_choice = p.choice();
             foreach_function(inputs.tools, [&](const json & tool) {
                 const auto & function = tool.at("function");
@@ -2789,7 +2825,25 @@ static common_chat_params common_chat_params_init_muse_glimmer(const common_chat
                     schema_info.resolve_refs(params);
                     for (const auto & [prop_name, prop_schema] : params.at("properties").items()) {
                         auto value_parser = p.eps();
-                        if (schema_info.resolves_to_string(prop_schema)) {
+                        bool has_str = false, has_obj = false, has_arr = false, has_num = false, has_bool = false, has_null = false;
+                        collect_types(prop_schema, has_str, has_obj, has_arr, has_num, has_bool, has_null);
+                        const bool has_non_str = has_obj || has_arr || has_num || has_bool || has_null;
+                        if (schema_info.resolves_to_string(prop_schema) && has_non_str) {
+                            // ATEM values are unquoted text, so a union like
+                            // ["string", "null"] cannot be told apart by quoting:
+                            // a bare "null" is JSON null, not the string "null".
+                            auto json_value = p.choice();
+                            if (has_obj)  { json_value |= p.json_object(); }
+                            if (has_arr)  { json_value |= p.json_array(); }
+                            if (has_num)  { json_value |= p.json_number(); }
+                            if (has_bool) { json_value |= p.json_bool(); }
+                            if (has_null) { json_value |= p.json_null(); }
+                            value_parser = p.gbnf(
+                                p.atomic(p.tool_arg_json_value(json_value) +
+                                         p.tool_arg_close(p.literal(close_param))) |
+                                    string_value,
+                                "atem-arg-string");
+                        } else if (schema_info.resolves_to_string(prop_schema)) {
                             value_parser = string_value;
                         } else {
                             value_parser = p.tool_arg_json_value(
