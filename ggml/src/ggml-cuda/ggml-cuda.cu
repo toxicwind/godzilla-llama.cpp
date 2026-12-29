@@ -5760,4 +5760,122 @@ ggml_backend_t ggml_backend_cuda_init(int device) {
     return cuda_backend;
 }
 
+
+// Wave 3B: Exact IEEE-754 order-preserving key (no FTZ, -0.0f == +0.0f, NaN rejected, full 32-bit idx)
+__device__ __forceinline__ uint32_t godzilla_ieee_f32_key(const float x) {
+    uint32_t u = __float_as_uint(x);
+    if ((u & 0x7fffffffu) == 0u) u = 0u;
+    return (u & 0x80000000u) ? (~u) : (u | 0x80000000u);
+}
+
+__device__ __forceinline__ void godzilla_argmax_update(uint32_t & best_key, int32_t & best_idx, const float val, const int32_t idx) {
+    const uint32_t u = __float_as_uint(val);
+    if ((u & 0x7fffffffu) > 0x7f800000u) return; // NaN never wins
+    const uint32_t mu = ((u & 0x7fffffffu) == 0u) ? 0u : u;
+    const uint32_t key = (mu & 0x80000000u) ? (~mu) : (mu | 0x80000000u);
+    if (key > best_key || (key == best_key && idx < best_idx)) {
+        best_key = key;
+        best_idx = idx;
+    }
+}
+
+__global__ static void godzilla_argmax_f32_rows_kernel(
+        const float * __restrict__ logits,
+        int32_t * __restrict__ out_ids,
+        const int64_t n_vocab) {
+    const int64_t row = blockIdx.x;
+    const float * x = logits + row * n_vocab;
+    const int tid = threadIdx.x;
+
+    uint32_t best_key = godzilla_ieee_f32_key(-INFINITY);
+    int32_t best_idx = 0;
+
+    const bool aligned = (((uintptr_t)x & 15u) == 0);
+    if (aligned) {
+        const int64_t n4 = n_vocab / 4;
+        const float4 * x4 = (const float4 *)x;
+        for (int64_t i = tid; i < n4; i += blockDim.x) {
+            const float4 v = x4[i];
+            const int32_t base = (int32_t)(i * 4);
+            godzilla_argmax_update(best_key, best_idx, v.x, base + 0);
+            godzilla_argmax_update(best_key, best_idx, v.y, base + 1);
+            godzilla_argmax_update(best_key, best_idx, v.z, base + 2);
+            godzilla_argmax_update(best_key, best_idx, v.w, base + 3);
+        }
+        for (int64_t i = n4 * 4 + tid; i < n_vocab; i += blockDim.x) {
+            godzilla_argmax_update(best_key, best_idx, x[i], (int32_t)i);
+        }
+    } else {
+        for (int64_t i = tid; i < n_vocab; i += blockDim.x) {
+            godzilla_argmax_update(best_key, best_idx, x[i], (int32_t)i);
+        }
+    }
+
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        const uint32_t other_key = __shfl_xor_sync(0xffffffffu, best_key, offset);
+        const int32_t other_idx = __shfl_xor_sync(0xffffffffu, best_idx, offset);
+        if (other_key > best_key || (other_key == best_key && other_idx < best_idx)) {
+            best_key = other_key;
+            best_idx = other_idx;
+        }
+    }
+
+    __shared__ uint32_t s_key[32];
+    __shared__ int32_t s_idx[32];
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    if (lane == 0) {
+        s_key[warp] = best_key;
+        s_idx[warp] = best_idx;
+    }
+    __syncthreads();
+
+    if (warp == 0) {
+        best_key = s_key[lane];
+        best_idx = s_idx[lane];
+        for (int offset = 16; offset > 0; offset >>= 1) {
+            const uint32_t other_key = __shfl_xor_sync(0xffffffffu, best_key, offset);
+            const int32_t other_idx = __shfl_xor_sync(0xffffffffu, best_idx, offset);
+            if (other_key > best_key || (other_key == best_key && other_idx < best_idx)) {
+                best_key = other_key;
+                best_idx = other_idx;
+            }
+        }
+        if (lane == 0) {
+            out_ids[row] = best_idx;
+        }
+    }
+}
+
+extern "C" GGML_BACKEND_API bool godzilla_cuda_argmax_f32_rows(
+        ggml_backend_t backend,
+        const void * logits_dev,
+        int32_t * out_ids_host,
+        int64_t n_vocab,
+        int64_t n_rows) {
+    if (!backend || !logits_dev || !out_ids_host || n_vocab <= 0 || n_rows <= 0 || n_rows > 1024) {
+        return false;
+    }
+    if (!ggml_backend_is_cuda(backend)) {
+        return false;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    static int32_t * d_argmax[GGML_CUDA_MAX_DEVICES] = {};
+    const int dev = cuda_ctx->device;
+    if (dev < 0 || dev >= GGML_CUDA_MAX_DEVICES) {
+        return false;
+    }
+    if (d_argmax[dev] == nullptr) {
+        if (cudaMalloc(&d_argmax[dev], 1024 * sizeof(int32_t)) != cudaSuccess) {
+            return false;
+        }
+    }
+    cudaStream_t stream = cuda_ctx->stream();
+    godzilla_argmax_f32_rows_kernel<<<(uint32_t)n_rows, 1024, 0, stream>>>(
+        (const float *)logits_dev, d_argmax[dev], n_vocab);
+    const cudaError_t err = cudaMemcpyAsync(
+        out_ids_host, d_argmax[dev], (size_t)n_rows * sizeof(int32_t), cudaMemcpyDeviceToHost, stream);
+    return err == cudaSuccess;
+}
+
 GGML_BACKEND_DL_IMPL(ggml_backend_cuda_reg)

@@ -1239,6 +1239,9 @@ extern "C" {
     // Returns LLAMA_TOKEN_NULL if no token was sampled.
     LLAMA_API llama_token llama_get_sampled_token_ith(struct llama_context * ctx, int32_t i);
 
+    // Wave 3B: mark sequence as pure greedy so CUDA computes argmax on-device (no full logits D2H copy)
+    LLAMA_API void llama_set_seq_argmax_only(struct llama_context * ctx, llama_seq_id seq_id, bool enable);
+
     // Get the backend sampled probabilities for the ith token
     // The index matches llama_get_sampled_token_ith().
     // Returns NULL if no probabilities were generated.

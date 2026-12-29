@@ -1966,8 +1966,24 @@ private:
             // TODO: tmp until backend sampling is fully implemented
             if (backend_sampling) {
                 llama_set_sampler(ctx_tgt, slot.id, common_sampler_get(slot.smpl.get()));
+                llama_set_seq_argmax_only(ctx_tgt, slot.id, false);
             } else {
                 llama_set_sampler(ctx_tgt, slot.id, nullptr);
+                const auto & sp = task.params.sampling;
+                const bool pure_greedy =
+                    slot.can_speculate() &&
+                    sp.temp <= 0.0f &&
+                    sp.n_probs == 0 &&
+                    !need_pre_sample_logits &&
+                    sp.grammar.empty() &&
+                    sp.logit_bias.empty() &&
+                    sp.penalty_repeat == 1.0f &&
+                    sp.penalty_freq == 0.0f &&
+                    sp.penalty_present == 0.0f &&
+                    sp.dry_multiplier == 0.0f &&
+                    sp.xtc_probability == 0.0f &&
+                    sp.reasoning_budget_tokens < 0;
+                llama_set_seq_argmax_only(ctx_tgt, slot.id, pure_greedy);
             }
 
             SLT_TRC(slot, "sampler chain: %s\n", common_sampler_print(slot.smpl.get()).c_str());

@@ -1,4 +1,7 @@
 #include "llama-context.h"
+#ifdef GGML_USE_CUDA
+#include "ggml-cuda.h"
+#endif
 
 #include "ggml.h"
 #include "llama-arch.h"
@@ -1294,12 +1297,14 @@ float * llama_context::get_embeddings_layer_inp(uint32_t lid) {
 llama_token llama_context::get_sampled_token_ith(int32_t idx) {
     output_reorder();
 
-    if (!sampling.sampled.has_data()) {
-        return LLAMA_TOKEN_NULL;
-    }
-
     try {
         const int64_t row = output_resolve_row(idx);
+        if (row >= 0 && (size_t) row < sampling.argmax_ids.size() && sampling.argmax_ids[row] != LLAMA_TOKEN_NULL) {
+            return sampling.argmax_ids[row];
+        }
+        if (!sampling.sampled.has_data()) {
+            return LLAMA_TOKEN_NULL;
+        }
         GGML_ASSERT(row < (int64_t) sampling.sampled.size);
         return sampling.sampled.data[row];
     } catch (const std::exception & err) {
@@ -2022,6 +2027,27 @@ static bool needs_raw_logits(const llama_ubatch & ubatch, const std::map<llama_s
     return false; // all sequences use backend sampling
 }
 
+static bool all_outputs_argmax_only(const llama_ubatch & ubatch, const std::map<llama_seq_id, bool> & argmax_only_seqs) {
+    if (argmax_only_seqs.empty()) {
+        return false;
+    }
+    bool saw_output = false;
+    for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
+        if (!ubatch.output[i]) {
+            continue;
+        }
+        saw_output = true;
+        for (int32_t j = 0; j < ubatch.n_seq_id[i]; ++j) {
+            const auto it = argmax_only_seqs.find(ubatch.seq_id[i][j]);
+            if (it == argmax_only_seqs.end() || !it->second) {
+                return false;
+            }
+        }
+    }
+    return saw_output;
+}
+
+
 int llama_context::decode(const llama_batch & batch_inp) {
     // MTP hook batches carry both token (next-token id) and embd (h_nextn row),
     // so accept either present rather than requiring exactly one.
@@ -2165,6 +2191,7 @@ int llama_context::decode(const llama_batch & batch_inp) {
     };
 
     int64_t n_outputs_prev = 0;
+    sampling.argmax_ids.assign((size_t) n_outputs_all, LLAMA_TOKEN_NULL);
     int64_t n_tokens_prev  = 0;
 
     do {
@@ -2245,7 +2272,21 @@ int llama_context::decode(const llama_batch & batch_inp) {
             if (n_outputs) {
                 GGML_ASSERT( n_outputs_prev + n_outputs <= n_outputs_all);
                 GGML_ASSERT((n_outputs_prev + n_outputs)*n_vocab <= (int64_t) logits.size);
-                ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*n_vocab*sizeof(float));
+                bool did_gpu_argmax = false;
+#ifdef GGML_USE_CUDA
+                static const bool enable_gpu_argmax = []() {
+                    const char * env = getenv("GODZILLA_SHIM_GPU_ARGMAX");
+                    return !env || env[0] != '0';
+                }();
+                if (enable_gpu_argmax && t_logits->type == GGML_TYPE_F32 &&
+                        all_outputs_argmax_only(ubatch, sampling.argmax_only_seqs)) {
+                    did_gpu_argmax = godzilla_cuda_argmax_f32_rows(
+                        backend_res, t_logits->data, sampling.argmax_ids.data() + n_outputs_prev, n_vocab, n_outputs);
+                }
+#endif
+                if (!did_gpu_argmax) {
+                    ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*n_vocab*sizeof(float));
+                }
             }
         }
 
@@ -4344,6 +4385,18 @@ float * llama_get_embeddings_layer_inp(llama_context * ctx, uint32_t lid) {
 
 bool llama_set_sampler(llama_context * ctx, llama_seq_id seq_id, llama_sampler * smpl) {
     return ctx->set_sampler(seq_id, smpl);
+}
+
+void llama_context::set_seq_argmax_only(llama_seq_id seq_id, bool enable) {
+    if (enable) {
+        sampling.argmax_only_seqs[seq_id] = true;
+    } else {
+        sampling.argmax_only_seqs.erase(seq_id);
+    }
+}
+
+void llama_set_seq_argmax_only(llama_context * ctx, llama_seq_id seq_id, bool enable) {
+    ctx->set_seq_argmax_only(seq_id, enable);
 }
 
 llama_token llama_get_sampled_token_ith(llama_context * ctx, int32_t i) {

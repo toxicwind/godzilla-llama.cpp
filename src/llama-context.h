@@ -252,6 +252,7 @@ public:
         uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only = false, size_t * sizes = nullptr);
 
     bool set_sampler(llama_seq_id seq_id, llama_sampler * sampler);
+    void set_seq_argmax_only(llama_seq_id seq_id, bool enable);
 
 private:
     llm_graph_params graph_params(
@@ -316,6 +317,10 @@ private:
         std::vector<uint32_t> logits_count;
         std::vector<uint32_t> probs_count;
         std::vector<uint32_t> candidates_count;
+
+        // Wave 3B: on-GPU greedy argmax bypass (avoids full [n_out, n_vocab] logits D2H copy)
+        std::map<llama_seq_id, bool> argmax_only_seqs;
+        std::vector<llama_token>     argmax_ids;
 
         // optimization
         std::vector<llama_token> token_ids_full_vocab;
