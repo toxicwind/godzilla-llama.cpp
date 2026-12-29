@@ -1,114 +1,64 @@
-# GODZILLA
-### ONE ENGINE. EVERY FORK.
+# godzilla-llama.cpp
 
-[![License](https://img.shields.io/github/license/toxicwind/godzilla-llama.cpp)](LICENSE)
-[![CI](https://github.com/toxicwind/godzilla-llama.cpp/actions/workflows/readme-lint.yml/badge.svg?branch=godzilla)](https://github.com/toxicwind/godzilla-llama.cpp/actions/workflows/readme-lint.yml)
-[![Default Branch](https://img.shields.io/badge/branch-godzilla-blue)](https://github.com/toxicwind/godzilla-llama.cpp/tree/godzilla)
+**RTX 3090 (`sm_86`) CUDA optimization & unified multimodal fork of `llama.cpp`.**
 
-**godzilla-llama.cpp** is a unified multimodal, 24 GB VRAM survival, and auditable union fork of `llama.cpp`, tuned for Linux CUDA on RTX 3090 (`sm_86`) and AMD Ryzen Zen 4. Instead of juggling separate binaries for vision/audio projectors, KV cache quantization, speculative decoding, and upstream experiments, Godzilla consolidates them into one build with honest benchmarks, documented regressions, and reproducible CPU proofs.
+Live telemetry & interactive lab: [https://godzillallama.effusionlabs.com/](https://godzillallama.effusionlabs.com/)
 
-Public hub (planned, not yet live): [https://godzillallama.effusionlabs.com](https://godzillallama.effusionlabs.com)
+`godzilla-llama.cpp` consolidates custom `sm_86` CUDA decode/prefill kernels, device-resident speculative decoding buffers (`LLAMA_DFLASH_DEV`), and multimodal projector parity into one auditable Linux CUDA build tuned for RTX 3090 (24 GB GDDR6X) + AMD Ryzen Zen 4.
 
----
+## Verified Benchmarks (Same-Box RTX 3090 `sm_86`)
 
-## Why Star This?
+All figures are measured on hardware with matched prompts and draft acceptance (`332 / 340`, `0.9765`). No extrapolated or projected numbers are mixed into headline claims.
 
-Every claim below is labeled **Measured** (verified on hardware), **In-Flight v23** (staged in the active integration branch), or **Projected** (planned next).
+| Build / Commit | Workload | Measured | Delta vs Baseline |
+| :--- | :--- | :--- | :--- |
+| **Wave 4 `331c3fa00`** (`LLAMA_DFLASH_DEV=1`) | `t0.0` `code_ts_sse` decode | **261.07 tok/s** | **+10.88 tok/s** vs stock `DEV=1` (`250.19`), **+73.52 tok/s** vs `cb5bf255a` (`187.55`)* |
+| Wave 3 `4573c9e6f` | `t0.0` `code_ts_sse` decode | `256.04 tok/s` | +5.85 tok/s vs stock `DEV=1` |
+| Stock `3bc57e8` (`DEV=1`) | `t0.0` `code_ts_sse` decode | `250.19 tok/s` | Control baseline (`DEV=1`) |
+| Stock `3bc57e8` (`DEV=0`) | `t0.0` `code_ts_sse` decode | `233.98 tok/s` | Control baseline (`DEV=0`) |
+| **Wave 4 `331c3fa00`** | `med_2k_chat_cpp` prefill | **1,142.93 tok/s** | **+70.40 tok/s** vs Wave 3 (`1,072.53`) |
+| **Wave 4 `331c3fa00`** | `long_3k5_server_cpp` prefill | **1,268.69 tok/s** | **+89.01 tok/s** vs Wave 3 (`1,179.68`) |
 
-| Area | Highlights | Status |
-| :--- | :--- | :--- |
-| **Unified `mtmd` Multimodal Parity** | Consolidated multimodal driver coverage: `33` (v22) -> `73` (v23 worktree) vs `76` (`ggml-org` union), covering all `50` drivers from `prism` and `ik_llama`'s `clip.cpp`. Last 3 audio/speech drivers mapped: `cohere-asr-v2`, `fish-rt-a`, `reverb`. | **In-Flight v23** |
-| **24 GB VRAM Survival Stack** | `--mmproj-swap-layers` / `mmproj-pool`, `KVarN` + `--kv-tail-tokens`, `--kv-mean-center`, `variance-ckpt-eviction`, and a multi-quant + speculative decoding union inside one binary. | **Shipped (v22+)** |
-| **Verified Research Lab: Block-GTQ** | Mean-Centered WHT + Block-GTQ 3-bit KV cache CPU proof: **5.42x** lower K MSE, **5.98x** lower attention MSE, **5.25x** lower KLD, and `0.99654` cosine similarity vs naive baseline. | **Measured (CPU Proof)** |
-| **Verified Research Lab: LuckySpec** | `SurvMass-Knapsack` MoE draft routing CPU proof: **-44.67%** unique expert fetches, **90.07%** probability mass retained, and **100.0%** anchor top-4 hit rate. | **Measured (CPU Proof)** |
-| **Verified Research Lab: VisCache** | Documented **3 upstream bugs** in VisCache plus a **3.0x** vectorized fusion speedup in isolated CPU verification. | **Measured (CPU Proof)** |
-| **Verified Research Lab: NariQ** | `GGML_TYPE_TRL1..6` zero-collision type enum verification and `SealKV` compatibility check across the union enum table. | **Measured (CPU Proof)** |
-| **Adversarial Real-World Benchmarking** | `turnbench` + vision broadcast matrix with EOS-driven full latency, TTFT, tok/s, peak VRAM, and honest failure reporting: `1,388 ms -> 127 ms` (**10.9x**) KV prefix reuse TTFT and `12/12` valid JSON/schema on `omp-latest`. | **Measured** |
+*Footnote: Dec 28 baseline `cb5bf255a` records `187.55 tok/s` in the GPU profile run (an earlier pre-mmq-few log recorded `186.58 tok/s`). Both are strictly superseded by Wave 4 `331c3fa00` (`261.07 tok/s`).*
 
----
+### Key Wave 4 Changes
+- **`LLAMA_DFLASH_DEV` (default ON, `LLAMA_DFLASH_DEV=0` kill switch):** Keeps DFlash `layer_inp_dev` and `h_nextn_dev` buffers device-resident with zero-alloc encode bypass.
+- **`rms_norm_f32_vec` (`float4`) & non-FTZ IEEE-754 `godzilla_argmax_f32_rows`:** Cuts big DtoH (`>= 1 MB`) from `375.69 MB` down to `0.00 MB`.
+- **Known Wave 5 target:** `res->t_inp_embd` still lands on `CUDA_Host` in `ggml_backend_sched` (`~12.2 ms` planned recovery by pinning directly to `CUDA0`).
 
-## Quick Start (Linux CUDA, RTX 3090 `sm_86` + Zen 4)
+## Multimodal & `MiniCPM-o-5_5` Support
 
-### 1. Build with `ccache` and Fast NVMe `TMPDIR`
+- **`staging/godzilla-o55-cherrypick`:** Adds `MiniCPM-o-5_5` support and the `minicpmo5` alias fix.
+- **Counterfactual `DIFFERENCE` calibration:** Resolves prior `MiniCPM-V-4.6` rubber-stamp blindness across verified checks (`ch01.png` `DEFECT / DIFFERENCE` in `1,535 ms`, `ch00.png` `CLEAN`, and `A === B` decoy returning `NONE` in `1,191 ms`).
+- **16x spatial compression plateau (measured):** `448px` (`88 tok`, `914.7 ms`), `672px` (`353 tok`, `1,125.8 ms`), `896px` (`353 tok`, `1,096.3 ms`), `980px` (`353 tok`, `1,099.2 ms`).
+
+## Quick Start (Linux CUDA, `sm_86`)
 
 ```bash
-export TMPDIR=/path/to/fast-nvme-tmp
-mkdir -p "$TMPDIR"
-
 cmake -B build-cuda -G Ninja \
-  -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
   -DGGML_CUDA=ON \
   -DCMAKE_CUDA_ARCHITECTURES=86 \
   -DGGML_CUDA_F16=ON \
-  -DGGML_CUDA_KVARN=ON \
   -DGGML_CUDA_FA=ON \
   -DGGML_CUDA_GRAPHS=ON \
   -DGGML_NATIVE=ON \
   -DGGML_CPU_ALL_VARIANTS=ON \
-  -DGGML_BACKEND_DL=ON \
-  -DGGML_NUMA=ON
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 
 cmake --build build-cuda --config Release -j "$(nproc)"
 ```
 
-### 2. Run `llama-server`
+Run with device-resident DFlash enabled (default ON; set `LLAMA_DFLASH_DEV=0` to disable for A/B checks):
 
 ```bash
-./build-cuda/bin/llama-server \
+LLAMA_DFLASH_DEV=1 ./build-cuda/bin/llama-server \
   -m /path/to/model.gguf \
-  --mmproj /path/to/mmproj.gguf \
-  -ngl 99 \
-  -fa on \
-  -c 32768 \
-  --kv-mean-center \
-  --kv-tail-tokens 512 \
-  --mmproj-swap-layers \
-  --host 127.0.0.1 \
-  --port 8081
+  -ctk q2_0 -ctv q2_0 \
+  -ngl 99
 ```
 
----
-
-## Lineage & Credits
-
-This repository builds on and cross-pollinates ideas from the open-source `llama.cpp` ecosystem:
-
-- [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) - core engine and `mtmd` architecture
-- [`Anbeeld/beellama.cpp`](https://github.com/Anbeeld/beellama.cpp) - upstream rebase base, `KVarN`, and `DFlash`
-- [`ikawrakow/ik_llama.cpp`](https://github.com/ikawrakow/ik_llama.cpp) - quant formats, `clip.cpp` lineage, and tuning ideas
-- [`PrismML`](https://github.com/PrismML) - multimodal driver coverage reference
-- [`TheTom/llama-cpp-turboquant`](https://github.com/TheTom/llama-cpp-turboquant) - TurboQuant KV research
-- `spiritbuun` - upstream fork patches and experiments
-- [`JakeATX/llamAmpere`](https://github.com/JakeATX/llamAmpere) - Ampere (`sm_86`) CUDA optimizations
-- [`nari-labs/nari-llama.cpp`](https://github.com/nari-labs/nari-llama.cpp) - NariQ (`GGML_TYPE_TRL1..6`) and `SealKV`
-- [`larryllr/LuckySpec`](https://github.com/larryllr/LuckySpec) - speculative decoding and expert fetch research
-- [`JIA-Lab-research/blockgtq`](https://github.com/JIA-Lab-research/blockgtq) - Block-GTQ quantization research
-- [`Wlklk/VisCache`](https://github.com/Wlklk/VisCache) - vision token caching research
-
----
-
-## Removal Autopsy & Transparency
-
-We keep upstream removals and open risk items visible instead of hiding them in merge commits:
-
-- **`beellama@f7832345b` (277 files):** Removed legacy TurboQuant code paths to consolidate onto `KVarN` + `DFlash` without citing a KLD regression as the reason.
-- **`ggml-org/llama.cpp` open PRs `#32240` and `#26827`:** Tracked for upstream parity and multi-ubatch MTP synchronization.
-- **`ik_llama#2386`:** Tracked for cross-fork design alignment.
-- **TriAttention:** Remains strictly opt-in and off by default unless explicit stats are provided. See [docs/TRIATTENTION.md](docs/TRIATTENTION.md).
-
----
-
-## Roadmap
-
-- Finish `73 -> 76+` `mtmd` audio/speech drivers (`cohere-asr-v2`, `fish-rt-a`, `reverb`).
-- Land Patch A (`#26827` multi-ubatch MTP synchronization).
-- Run the `v23` before/after 3-model vision + `turnbench` suite and publish reproducible results.
-- Prototype a 2-bucket (`2b/4b`) Block-GTQ layout inside `KVarN` on Ampere `sm_86`.
-
----
-
-## License
-
-MIT License. See [LICENSE](LICENSE).
+## Caveats & Honest Notes
+- Headline numbers are tuned for **RTX 3090 (`sm_86`)** and Zen 4 (`AVX-512`); other architectures should adjust `-DCMAKE_CUDA_ARCHITECTURES` and re-benchmark locally.
+- Live benchmark methodology, interactive telemetry modules, and hardware notes are published at [https://godzillallama.effusionlabs.com/](https://godzillallama.effusionlabs.com/).
