@@ -2655,7 +2655,13 @@ uint32_t llama_context::graph_max_nodes(uint32_t n_tokens) const {
         model.arch == LLM_ARCH_DEEPSEEK4) {
         return std::max<uint32_t>(n_tokens * 40, 32u * model.n_tensors()) + tail_nodes;
     }
-    uint32_t res = std::max<uint32_t>(1024u, 8u*model.n_tensors()) + tail_nodes;
+    // DFlash2's convolutions and selector are shape work rather than matmuls;
+    // the selector lattice scales with the draft block size (12/tensor was
+    // calibrated on block-8 drafters, so scale for larger blocks, e.g. 16)
+    const uint32_t nodes_per_tensor = model.hparams.dflash_selector_rank > 0
+        ? 12u*std::max<uint32_t>(1u, model.hparams.dflash_block_size/8u)
+        : 8u;
+    uint32_t res = std::max<uint32_t>(1024u, nodes_per_tensor*(uint32_t) model.n_tensors()) + tail_nodes;
     for (const auto & lora : model.loras) {
         res += lora->get_n_nodes();
     }

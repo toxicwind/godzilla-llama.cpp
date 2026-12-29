@@ -638,6 +638,15 @@ struct mtmd_context {
                     img_end = "</vision>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_dyn_size>(ctx_v);
                 } break;
+            case PROJECTOR_TYPE_MUSE_GLIMMER:
+            case PROJECTOR_TYPE_MUSE_GLIMMER_1_5:
+                {
+                    // <|image_start|> ... (image embeddings) ... <|image_end|>
+                    // video (<|vid_start|>/<|vid_end|>) is deferred, image-only for now
+                    img_beg = "<|image_start|>";
+                    img_end = "<|image_end|>";
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_muse_glimmer>(ctx_v);
+                } break;
             case PROJECTOR_TYPE_GRANITE4_VISION:
                 {
                     img_beg = "<image>";

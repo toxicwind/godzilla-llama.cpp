@@ -1187,3 +1187,38 @@ std::string build_grammar(const std::function<void(const common_grammar_builder 
     converter.check_errors();
     return converter.format_grammar();
 }
+
+void common_json_schema_keys(const nlohmann::ordered_json & schema,
+                             std::vector<std::string> & keys,
+                             int32_t & n_required) {
+    keys.clear();
+    n_required = 0;
+
+    if (!schema.is_object()) {
+        return;
+    }
+
+    auto add_key = [&](const std::string & key) {
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+            keys.push_back(key);
+            return true;
+        }
+        return false;
+    };
+
+    const auto it_required = schema.find("required");
+    if (it_required != schema.end() && it_required->is_array()) {
+        for (const auto & item : *it_required) {
+            if (item.is_string() && add_key(item.get<std::string>())) {
+                ++n_required;
+            }
+        }
+    }
+
+    const auto it_props = schema.find("properties");
+    if (it_props != schema.end() && it_props->is_object()) {
+        for (auto it = it_props->begin(); it != it_props->end(); ++it) {
+            add_key(it.key());
+        }
+    }
+}

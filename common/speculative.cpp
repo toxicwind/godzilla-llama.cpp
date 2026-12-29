@@ -3,6 +3,7 @@
 #include "spec-tuner.h"
 
 #include "common.h"
+#include "grammar-draft.h"
 #include "ggml.h"
 #include "llama.h"
 #include "log.h"
@@ -14,6 +15,7 @@
 #include "../src/llama-ext.h" // staging API: llama_set_embeddings_nextn / llama_get_embeddings_nextn_ith (used by MTP)
 
 #include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <cstring>
 #include <iomanip>
@@ -36,11 +38,13 @@ const std::map<std::string, common_speculative_type> common_speculative_type_fro
     {"draft-eagle3",  COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3},
     {"draft-mtp",     COMMON_SPECULATIVE_TYPE_DRAFT_MTP},
     {"draft-dflash",  COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH},
+    {"draft-dflash2", COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2},
     {"ngram-simple",  COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE},
     {"ngram-map-k",   COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K},
     {"ngram-map-k4v", COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V},
     {"ngram-mod",     COMMON_SPECULATIVE_TYPE_NGRAM_MOD},
-    {"ngram-cache",   COMMON_SPECULATIVE_TYPE_NGRAM_CACHE}
+    {"ngram-cache",   COMMON_SPECULATIVE_TYPE_NGRAM_CACHE},
+    {"grammar",       COMMON_SPECULATIVE_TYPE_GRAMMAR}
 };
 
 static std::string common_speculative_get_devices_str(const std::vector<ggml_backend_dev_t> & devices) {
@@ -926,8 +930,9 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
     // scratch buffer for concatenated target features [n_tokens, n_embd_enc]
     std::vector<float> features_buf;
 
-    common_speculative_impl_draft_dflash(const common_params_speculative & params, uint32_t n_seq)
-        : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH, n_seq)
+    common_speculative_impl_draft_dflash(const common_params_speculative & params, uint32_t n_seq,
+            common_speculative_type type = COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH)
+        : common_speculative_impl(type, n_seq)
         , params(params.draft)
     {
         auto * ctx_tgt = this->params.ctx_tgt;
@@ -955,7 +960,8 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
         }
         mask_token_id = llama_vocab_mask(llama_model_get_vocab(model_dft));
 
-        LOG_INF("%s: adding speculative implementation 'draft-dflash'\n", __func__);
+        LOG_INF("%s: adding speculative implementation '%s'\n", __func__,
+                common_speculative_type_to_str(type).c_str());
         LOG_INF("%s: - n_max=%d, n_min=%d, p_min=%.2f\n", __func__, this->params.n_max, this->params.n_min, this->params.p_min);
         LOG_INF("%s: - block_size=%d, mask_token_id=%d, n_extract=%u\n", __func__, block_size, mask_token_id, target_layer_ids_n);
 
@@ -1200,6 +1206,108 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
 
     bool need_embd() const override {
         return false;
+    }
+};
+
+
+// DFlash2: walks the lattice of the selector over the top-k candidates of the block
+struct common_speculative_impl_draft_dflash2 final : public common_speculative_impl_draft_dflash {
+    int32_t selector_top_k = 0;
+
+    common_speculative_impl_draft_dflash2(const common_params_speculative & params, uint32_t n_seq)
+        : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)
+    {
+        selector_top_k = llama_model_dflash_selector_top_k(llama_get_model(this->params.ctx_dft));
+        GGML_ASSERT(selector_top_k > 0 && "DFlash2 model has no selector head");
+
+        // DFlash2 reads its selector lattice from h_nextn and needs every block
+        // row, not just the output rows: last write wins over the base ctor
+        llama_set_embeddings_nextn(this->params.ctx_dft, true, /*masked*/ false);
+    }
+
+    void draft(common_speculative_draft_params_vec & dparams) override {
+        auto & ctx_dft = params.ctx_dft;
+
+        common_batch_clear(batch);
+
+        // build one batch holding every drafting sequence's noise block into a single decode
+        // record where each block starts and its size
+        std::vector<int32_t> i_block_beg(n_seq, -1);
+        std::vector<int32_t> n_block    (n_seq,  0);
+
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+            auto & dp = dparams[seq_id];
+            if (!dp.drafting) {
+                continue;
+            }
+
+            const int32_t n = (int32_t) dp.n_past;
+
+            int32_t n_draft = params.n_max;
+            if (dp.n_max > 0) {
+                n_draft = std::min(n_draft, dp.n_max);
+            }
+
+            const int32_t n_block_tokens = n_draft + 1; // id_last + n_draft * <mask>
+            i_block_beg[seq_id] = batch.n_tokens;
+            n_block    [seq_id] = n_block_tokens;
+            for (int32_t i = 0; i < n_block_tokens; ++i) {
+                common_batch_add(batch, i == 0 ? dp.id_last : mask_token_id, n + i, { seq_id }, false); // lattice only, never raw logits
+            }
+        }
+
+        if (batch.n_tokens == 0) {
+            return;
+        }
+
+        // decode all sequence's noise block in a single batch
+        int ret = llama_decode(ctx_dft, batch);
+        if (ret != 0) {
+            LOG_WRN("%s: llama_decode returned %d\n", __func__, ret);
+            return;
+        }
+
+        const float * lattice = llama_get_embeddings_nextn(ctx_dft);
+        GGML_ASSERT(lattice && "DFlash2 selector produced no lattice");
+
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+            if (i_block_beg[seq_id] < 0) {
+                continue;
+            }
+            auto & dp = dparams[seq_id];
+
+            const int32_t beg            = i_block_beg[seq_id];
+            const int32_t n_block_tokens = n_block[seq_id];
+
+            auto & result = *dp.result;
+
+            // greedy walk: row = [top_k candidate ids as f32 | top_k x top_k scores],
+            // scores[predecessor] is the transition row from the previous pick
+            int32_t predecessor = 0;
+            for (int32_t i = 1; i < n_block_tokens; ++i) {
+                const float * row = lattice + (size_t) (beg + i) * n_embd_dec;
+                const int32_t top_k = selector_top_k;
+                const float * scores = row + top_k + (size_t) predecessor * top_k;
+
+                predecessor = (int32_t) std::distance(scores,
+                        std::max_element(scores, scores + top_k));
+                if (params.p_min > 0.0f) {
+                    // softmax(scores) at the argmax, i.e. 1 / sum(exp(s_k - s_max))
+                    float sum = 0.0f;
+                    for (int32_t k = 0; k < top_k; ++k) {
+                        sum += std::exp(scores[k] - scores[predecessor]);
+                    }
+                    if (1.0f / sum < params.p_min) {
+                        break;
+                    }
+                }
+                result.push_back((llama_token) row[predecessor]);
+            }
+
+            if (result.size() < (size_t) params.n_min) {
+                result.clear();
+            }
+        }
     }
 };
 
@@ -1699,6 +1807,149 @@ struct common_speculative_impl_ngram_simple : public common_speculative_impl {
     }
 };
 
+// Grammar-as-a-drafter v1: preemptive JSON template/forced chains.
+// Highest priority in the chain: when it fires, the whole verify block is
+// grammar tokens and the draft model is not run that step; otherwise it
+// emits nothing and DFlash/ngram proceed as today. State is reconstructed
+// from committed history at draft() time (process() would ingest
+// unaccepted draft tokens), so accept/checkpoint/rollback need no work.
+struct common_speculative_impl_grammar : public common_speculative_impl {
+    common_params_speculative_grammar params;
+
+    const llama_vocab * vocab = nullptr;
+
+    // prompt size at begin(), per seq (-1 = begin not seen); gates the
+    // opening chain to "generation just started"
+    std::vector<int64_t> begin_prompt_size;
+
+    struct cache_entry {
+        size_t      prompt_size = SIZE_MAX;
+        llama_token id_last     = LLAMA_TOKEN_NULL;
+        llama_tokens result;
+    };
+    std::vector<cache_entry> cache;
+
+    size_t n_forced_chains   = 0;
+    size_t n_template_chains = 0;
+
+    common_speculative_impl_grammar(const common_params_speculative & params, uint32_t n_seq)
+        : common_speculative_impl(COMMON_SPECULATIVE_TYPE_GRAMMAR, n_seq)
+        , params(params.grammar)
+        , begin_prompt_size(n_seq, -1)
+        , cache(n_seq)
+    {
+        if (params.draft.ctx_tgt != nullptr) {
+            vocab = llama_model_get_vocab(llama_get_model(params.draft.ctx_tgt));
+        } else {
+            SPC_WRN("%s", "grammar drafter has no target context (ctx_tgt is null); it will not draft\n");
+        }
+        SPC_TRC("%s", "adding speculative implementation 'grammar'\n");
+        SPC_TRC("- n_max=%d, close=%d\n", this->params.n_max, (int) this->params.close);
+    }
+
+    void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
+        if (seq_id >= 0 && seq_id < (llama_seq_id) n_seq) {
+            begin_prompt_size[seq_id] = (int64_t) prompt.size();
+            cache[seq_id] = cache_entry{};
+        }
+    }
+
+    bool process(const llama_batch & /*batch*/) override {
+        return true; // state is reconstructed from committed history in draft()
+    }
+
+    void draft(common_speculative_draft_params_vec & dparams) override {
+        assert(dparams.size() == n_seq);
+
+        static const std::vector<std::string> no_keys;
+
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+            auto & dp = dparams[seq_id];
+            if (!dp.drafting || vocab == nullptr || dp.prompt == nullptr || dp.result == nullptr) {
+                continue;
+            }
+            // gate (performance-only; verify keeps this lossless regardless)
+            if (dp.grammar == nullptr || dp.grammar->type != COMMON_GRAMMAR_TYPE_OUTPUT_FORMAT) {
+                continue;
+            }
+
+            int32_t n_max = params.n_max;
+            if (dp.n_max > 0) {
+                n_max = std::min(n_max, dp.n_max);
+            }
+            if (n_max <= 0) {
+                continue;
+            }
+
+            auto & entry = cache[seq_id];
+            if (entry.prompt_size == dp.prompt->size() && entry.id_last == dp.id_last) {
+                *dp.result = entry.result;
+                if ((int32_t) dp.result->size() > n_max) {
+                    dp.result->resize(n_max);
+                }
+                continue;
+            }
+
+            // detokenize the committed history tail (*dp.prompt + id_last);
+            // control tokens become a newline so a JSON span right after a
+            // generation prompt still sits at a boundary
+            std::string history;
+            const size_t n_prompt = dp.prompt->size();
+            const size_t start = n_prompt > 2048 ? n_prompt - 2048 : 0;
+            auto append_token = [&](llama_token token) {
+                if (token == LLAMA_TOKEN_NULL) {
+                    return;
+                }
+                if (llama_vocab_get_attr(vocab, token) & LLAMA_TOKEN_ATTR_CONTROL) {
+                    history += '\n';
+                } else {
+                    history += common_token_to_piece(vocab, token, false);
+                }
+            };
+            for (size_t i = start; i < n_prompt; ++i) {
+                append_token((*dp.prompt)[i]);
+            }
+            append_token(dp.id_last);
+
+            const bool allow_opening = begin_prompt_size[seq_id] < 0 ||
+                (int64_t) n_prompt + 1 <= begin_prompt_size[seq_id] + 8;
+
+            common_grammar_draft_chain chain;
+            const auto & keys = dp.grammar_keys != nullptr ? *dp.grammar_keys : no_keys;
+            if (!common_grammar_draft_chain_for(history, keys, dp.grammar_keys_required,
+                                                params.close, chain, allow_opening)) {
+                entry = cache_entry{ n_prompt, dp.id_last, {} };
+                continue;
+            }
+
+            llama_tokens result = common_tokenize(vocab, chain.text, false, false);
+            if ((int32_t) result.size() > n_max) {
+                result.resize(n_max);
+            }
+            if (result.empty()) {
+                entry = cache_entry{ n_prompt, dp.id_last, {} };
+                continue;
+            }
+
+            if (chain.forced) {
+                ++n_forced_chains;
+            } else {
+                ++n_template_chains;
+            }
+            entry = cache_entry{ n_prompt, dp.id_last, result };
+            *dp.result = std::move(result);
+        }
+    }
+
+    void accept(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/, bool /*is_other*/) override {
+        // noop: state is reconstructed, nothing to commit
+    }
+
+    bool need_embd() const override {
+        return false;
+    }
+};
+
 struct common_speculative_impl_ngram_map_k : public common_speculative_impl {
     // n_seq configs
     std::vector<common_ngram_map> config;
@@ -2153,11 +2404,13 @@ std::string common_speculative_type_to_str(common_speculative_type type) {
         case COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3:  return "draft-eagle3";
         case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:     return "draft-mtp";
         case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:  return "draft-dflash";
+        case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2: return "draft-dflash2";
         case COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE:  return "ngram-simple";
         case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K:   return "ngram-map-k";
         case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V: return "ngram-map-k4v";
         case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:     return "ngram-mod";
         case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:   return "ngram-cache";
+        case COMMON_SPECULATIVE_TYPE_GRAMMAR:       return "grammar";
         default:                                    return "unknown";
     }
 }
@@ -2206,6 +2459,7 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
             case COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3:
             case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:
             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+            case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2:
                 n_max = std::max(n_max, std::max(0, spec->draft.n_max));
                 break;
             case COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE:
@@ -2222,6 +2476,9 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
                 break;
             case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:
                 n_max = std::max(n_max, (int32_t) 8);
+                break;
+            case COMMON_SPECULATIVE_TYPE_GRAMMAR:
+                n_max = std::max(n_max, std::max(0, spec->grammar.n_max));
                 break;
             case COMMON_SPECULATIVE_TYPE_NONE:
             case COMMON_SPECULATIVE_TYPE_COUNT:
@@ -2358,10 +2615,17 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         bool has_draft_simple = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE));
         bool has_draft_eagle3 = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3)) && params.draft.ctx_dft != nullptr;
         bool has_draft_mtp    = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_DRAFT_MTP))    && params.draft.ctx_dft != nullptr;
-        bool has_draft_dflash = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH)) && params.draft.ctx_dft != nullptr;
+        bool has_draft_dflash  = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH))  && params.draft.ctx_dft != nullptr;
+        bool has_draft_dflash2 = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)) && params.draft.ctx_dft != nullptr;
+
+        // the DFlash family types share the draft context, so one run uses at most one of them
+        if (has_draft_dflash && has_draft_dflash2) {
+            throw std::runtime_error("draft-dflash and draft-dflash2 cannot be combined");
+        }
 
 
 
+        bool has_grammar       = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_GRAMMAR));
         bool has_ngram_cache   = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_NGRAM_CACHE));
         bool has_ngram_simple  = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE));
         bool has_ngram_map_k   = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K));
@@ -2369,10 +2633,15 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         bool has_ngram_mod     = (enabled_configs & (1u << COMMON_SPECULATIVE_TYPE_NGRAM_MOD));
 
         // when adding a new type - update here the logic above
-        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 10);
+        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 12);
 
         // this list here defines the priority of the speculators
         // the one with highest priority are listed first
+        if (has_grammar) {
+            // most specific: fires only on JSON template/forced positions,
+            // preempting the draft model for that step
+            configs.push_back(common_speculative_config(COMMON_SPECULATIVE_TYPE_GRAMMAR, params));
+        }
         if (has_ngram_simple) {
             // This implementation can guess a lot of tokens without any draft model.
             configs.push_back(common_speculative_config(COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE, params));
@@ -2402,6 +2671,9 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         if (has_draft_dflash) {
             configs.push_back(common_speculative_config(COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH, params));
         }
+        if (has_draft_dflash2) {
+            configs.push_back(common_speculative_config(COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2, params));
+        }
     }
 
     std::vector<std::unique_ptr<common_speculative_impl>> impls = {};
@@ -2422,8 +2694,35 @@ common_speculative * common_speculative_init(common_params_speculative & params,
                 impls.push_back(std::make_unique<common_speculative_impl_draft_mtp>(config.params, n_seq));
                 break;
             }
-            case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH: {
-                impls.push_back(std::make_unique<common_speculative_impl_draft_dflash>(config.params, n_seq));
+            case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+            case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2: {
+                common_speculative_type type_model = COMMON_SPECULATIVE_TYPE_NONE;
+                switch (llama_model_dflash_variant(llama_get_model(config.params.draft.ctx_dft))) {
+                    case LLAMA_DFLASH_VARIANT_DFLASH:  type_model = COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH;  break;
+                    case LLAMA_DFLASH_VARIANT_DFLASH2: type_model = COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2; break;
+                    case LLAMA_DFLASH_VARIANT_NONE:    break;
+                }
+                if (type_model == COMMON_SPECULATIVE_TYPE_NONE) {
+                    throw std::runtime_error(string_format("--spec-type %s requires a DFlash draft model",
+                            common_speculative_type_to_str(config.type).c_str()));
+                }
+
+                // draft-dflash runs every DFlash family draft, draft-dflash2 must match the head of the draft
+                if (config.type != COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH && config.type != type_model) {
+                    throw std::runtime_error(string_format("--spec-type %s does not match the draft model: use %s",
+                            common_speculative_type_to_str(config.type).c_str(),
+                            common_speculative_type_to_str(type_model).c_str()));
+                }
+
+                if (type_model == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) {
+                    impls.push_back(std::make_unique<common_speculative_impl_draft_dflash2>(config.params, n_seq));
+                } else {
+                    impls.push_back(std::make_unique<common_speculative_impl_draft_dflash>(config.params, n_seq));
+                }
+                break;
+            }
+            case COMMON_SPECULATIVE_TYPE_GRAMMAR: {
+                impls.push_back(std::make_unique<common_speculative_impl_grammar>(config.params, n_seq));
                 break;
             }
             case COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE: {
@@ -2485,7 +2784,8 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         /* .impl_last = */ std::vector<common_speculative_impl *>(n_seq, nullptr)
     };
 
-    if (params.autotune && params.types.size() == 1 && params.types[0] != COMMON_SPECULATIVE_TYPE_NONE && !result->impls.empty()) {
+    if (params.autotune && params.types.size() == 1 && params.types[0] != COMMON_SPECULATIVE_TYPE_NONE &&
+        params.types[0] != COMMON_SPECULATIVE_TYPE_GRAMMAR && !result->impls.empty()) {
         result->tuner = std::make_unique<spec_tuner>();
         result->tuner->init(params.types[0], params);
         result->tuner_params = params;
@@ -2592,7 +2892,8 @@ static void common_speculative_tuner_apply(common_speculative * spec) {
 
     const int32_t eff_n_max = spec->tuner->spec_type == COMMON_SPECULATIVE_TYPE_NGRAM_MOD
         ? tp.ngram_mod.n_max : tp.draft.n_max;
-    const bool target_only = spec->tuner->spec_type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH && eff_n_max == 0;
+    const bool target_only = (spec->tuner->spec_type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH ||
+                              spec->tuner->spec_type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) && eff_n_max == 0;
 
     for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) spec->dparams.size(); ++seq_id) {
         auto & dp = spec->dparams[seq_id];
@@ -2801,6 +3102,14 @@ void common_speculative_print_stats(const common_speculative * spec) {
             std::ostringstream oss;
             oss << std::fixed << std::setprecision(2) << mean;
             str_stats = ", #mean acc len = " + oss.str() + ", #acc rate/pos = (" + tmp.str() + ")";
+        }
+
+        if (impl->type == COMMON_SPECULATIVE_TYPE_GRAMMAR) {
+            const auto * grammar_impl = dynamic_cast<const common_speculative_impl_grammar *>(impl.get());
+            if (grammar_impl != nullptr) {
+                str_stats += ", #forced chains = " + std::to_string(grammar_impl->n_forced_chains) +
+                             ", #template chains = " + std::to_string(grammar_impl->n_template_chains);
+            }
         }
 
         SPC_TRC("statistics %16s: #calls(b,g,a) = %4zu %6zu %6zu, #gen drafts = %6zu, #acc drafts = %5zu, #gen tokens = %6zu, #acc tokens = %5zu%s%s\n",

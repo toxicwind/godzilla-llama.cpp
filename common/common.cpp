@@ -493,7 +493,10 @@ bool common_speculative_resolve_dflash_draft_n_max(
         const std::string & draft_model_path) {
     const bool has_dflash = std::find(
             params.types.begin(), params.types.end(),
-            COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != params.types.end();
+            COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != params.types.end() ||
+        std::find(
+            params.types.begin(), params.types.end(),
+            COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) != params.types.end();
     if (!has_dflash || params.draft_n_max_explicit) {
         return true;
     }
