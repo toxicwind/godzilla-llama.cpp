@@ -43,6 +43,8 @@ All figures are measured on hardware with matched prompts and draft acceptance (
 
 - **Merged in `godzilla` (`cfbbdb423`):** Includes `MiniCPM-o-5_5` `gguf-py`, conversion/docs, and the `minicpmo5` `mtmd` alias.
 - **Counterfactual `DIFFERENCE` calibration:** Resolves prior `MiniCPM-V-4.6` rubber-stamp blindness across verified checks (`ch01.png` `DEFECT / DIFFERENCE` in `1,535 ms`, `ch00.png` `CLEAN`, and `A === B` decoy returning `NONE` in `1,191 ms`).
+- **Full 33-call `chaos-bench.ts` (`2026-12-31`, `:25391` `MiniCPM-V-4.6`):** `970.1 ms` avg latency, `631` avg prompt tokens, `0` errors, `ch01.png` `0 / 8` defects, `ch00.png` `0 / 8` false alarms, `A === B` decoy `HALLUCINATED_DIFF` ([full report](docs/benchmarks/vision-cpi-chaos-2026-12-31.md)).
+- **Verified `MiniCPM-V-4.7-1B` (`Q8_0` + `4x` `mmproj`):** SHA256 verified on disk (`model-hub` schema v3, `gguf_ok=41`, `gguf_bad=0`, `8.0 ms` warm scan across 65 files / 144.83 GB).
 - **16x spatial compression plateau (measured):** `448px` (`88 tok`, `914.7 ms`), `672px` (`353 tok`, `1,125.8 ms`), `896px` (`353 tok`, `1,096.3 ms`), `980px` (`353 tok`, `1,099.2 ms`).
 
 ## Quickstart (Linux CUDA, `sm_86`)
