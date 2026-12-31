@@ -75,7 +75,7 @@ describe("SHIN live integration gate", () => {
   });
 
   test("live llama-server binary exposes draft-dflash2, ngram-map-k4v, and checkpoint eviction flags", () => {
-    const bin = "/home/toxic/pens/llama/product/godzilla-int-wt/build-cuda/bin/llama-server";
+    const bin = "/home/toxic/pens/llama/product/godzilla-llama.cpp/build-cuda/bin/llama-server";
     expect(existsSync(bin)).toBe(true);
     const proc = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 10000 });
     const out = `${proc.stdout ?? ""}\n${proc.stderr ?? ""}`;

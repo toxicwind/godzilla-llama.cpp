@@ -1,5 +1,10 @@
 # godzilla-llama.cpp
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CUDA: sm_86](https://img.shields.io/badge/CUDA-sm__86%20RTX%203090-76B900.svg)](#verified-benchmarks-same-box-rtx-3090-sm_86)
+[![Branch: godzilla](https://img.shields.io/badge/branch-godzilla-00f0ff.svg)](https://github.com/toxicwind/godzilla-llama.cpp)
+[![Live Lab](https://img.shields.io/badge/live-godzillallama.effusionlabs.com-ffb533.svg)](https://godzillallama.effusionlabs.com/)
+
 **RTX 3090 (`sm_86`) CUDA optimization & unified multimodal fork of `llama.cpp`.**
 
 Live telemetry & interactive lab: [https://godzillallama.effusionlabs.com/](https://godzillallama.effusionlabs.com/)
@@ -21,18 +26,26 @@ All figures are measured on hardware with matched prompts and draft acceptance (
 
 *Footnote: Dec 28 baseline `cb5bf255a` records `187.55 tok/s` in the GPU profile run (an earlier pre-mmq-few log recorded `186.58 tok/s`). Both are strictly superseded by Wave 4 `331c3fa00` (`261.07 tok/s`).*
 
+### Live Multi-Slot Check (Dec 31, 2026, `:25383` `build-cuda`, `--parallel 4`, `draft-dflash2`)
+
+| Prompt | `pred_n` | Decode (`tok/s`) | Prefill (`tok/s`) | Draft Acceptance | Wall (`ms`) |
+| :--- | ---: | ---: | ---: | :--- | ---: |
+| `code_ts_sse` (cold wake) | 128 | 102.50 | 683.64 | 92/217 (42.4%) | 5,310.8 |
+| `repeat_code_edit` (warm) | 160 | **195.15** | 630.35 | 130/202 (64.4%) | 964.3 |
+| `short_json` (warm) | 64 | **250.65** | 407.98 | 54/63 (**85.7%**) | 377.4 |
+
 ### Key Wave 4 Changes
 - **`LLAMA_DFLASH_DEV` (default ON, `LLAMA_DFLASH_DEV=0` kill switch):** Keeps DFlash `layer_inp_dev` and `h_nextn_dev` buffers device-resident with zero-alloc encode bypass.
 - **`rms_norm_f32_vec` (`float4`) & non-FTZ IEEE-754 `godzilla_argmax_f32_rows`:** Cuts big DtoH (`>= 1 MB`) from `375.69 MB` down to `0.00 MB`.
-- **Known Wave 5 target:** `res->t_inp_embd` still lands on `CUDA_Host` in `ggml_backend_sched` (`~12.2 ms` planned recovery by pinning directly to `CUDA0`).
+- **Merged Wave 5 (`f9725ead0`):** `LLAMA_DFLASH_PIN_INP` pins `res->t_inp_embd` to the GPU backend (kill switch `=0`), plus optional `GGML_CUDA_WHT_W8A8` (`OFF` by default).
 
 ## Multimodal & `MiniCPM-o-5_5` Support
 
-- **`staging/godzilla-o55-cherrypick`:** Adds `MiniCPM-o-5_5` support and the `minicpmo5` alias fix.
+- **Merged in `godzilla` (`cfbbdb423`):** Includes `MiniCPM-o-5_5` `gguf-py`, conversion/docs, and the `minicpmo5` `mtmd` alias.
 - **Counterfactual `DIFFERENCE` calibration:** Resolves prior `MiniCPM-V-4.6` rubber-stamp blindness across verified checks (`ch01.png` `DEFECT / DIFFERENCE` in `1,535 ms`, `ch00.png` `CLEAN`, and `A === B` decoy returning `NONE` in `1,191 ms`).
 - **16x spatial compression plateau (measured):** `448px` (`88 tok`, `914.7 ms`), `672px` (`353 tok`, `1,125.8 ms`), `896px` (`353 tok`, `1,096.3 ms`), `980px` (`353 tok`, `1,099.2 ms`).
 
-## Quick Start (Linux CUDA, `sm_86`)
+## Quickstart (Linux CUDA, `sm_86`)
 
 ```bash
 cmake -B build-cuda -G Ninja \
@@ -62,3 +75,12 @@ LLAMA_DFLASH_DEV=1 ./build-cuda/bin/llama-server \
 ## Caveats & Honest Notes
 - Headline numbers are tuned for **RTX 3090 (`sm_86`)** and Zen 4 (`AVX-512`); other architectures should adjust `-DCMAKE_CUDA_ARCHITECTURES` and re-benchmark locally.
 - Live benchmark methodology, interactive telemetry modules, and hardware notes are published at [https://godzillallama.effusionlabs.com/](https://godzillallama.effusionlabs.com/).
+
+## Roadmap
+
+- [x] **GOJIRA** (`v22` baseline, 33 `mtmd` drivers)
+- [x] **SHIN** (Wave 4 `LLAMA_DFLASH_DEV` `261.07 tok/s`, Wave 5 `LLAMA_DFLASH_PIN_INP`, `MiniCPM-o-5_5`, `Q2_0` traits, `vision-cpi`, `0` doc-lies)
+- [ ] **GHIDORAH** (`beellama v0.5.3`, `llamAmpere VISDYN` + `moe-cache`, `ik_llama.cpp fcp/`)
+- [ ] **BIOLLANTE** (`NariQ TRL1..6` and audio/speech polish)
+- [ ] **DESTOROYAH** (`LuckySpec` mode=10 and `VisCache` fusion)
+- [ ] **MINUS-ONE** (minimal battle-tested public 1.0 preset)
