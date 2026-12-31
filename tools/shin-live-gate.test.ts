@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
 const LIVE_DAEMONS = [
   { name: "glimmer-dflash", url: "http://127.0.0.1:25383" },
@@ -31,23 +32,39 @@ describe("SHIN live integration gate", () => {
       body: JSON.stringify({
         model: "glimmer-dflash",
         temperature: 0,
-        max_tokens: 32,
+        max_tokens: 64,
         chat_template_kwargs: { enable_thinking: false },
-        messages: [{ role: "user", content: "Reply with exactly: SHIN_OK" }],
+        messages: [{ role: "user", content: "Write a 3-line TypeScript function add(a: number, b: number): number that returns a + b." }],
       }),
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(30000),
     });
     expect(chatRes.status).toBe(200);
     const chatJson = (await chatRes.json()) as {
       choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
-      timings?: { predicted_n?: number; predicted_per_second?: number };
+      timings?: {
+        predicted_n?: number;
+        predicted_per_second?: number;
+        draft_n?: number;
+        draft_n_accepted?: number;
+      };
     };
     const msg = chatJson.choices?.[0]?.message;
     const text = (msg?.content ?? "") + (msg?.reasoning_content ?? "");
     expect(text.length).toBeGreaterThan(0);
     expect(chatJson.timings?.predicted_n ?? 0).toBeGreaterThan(0);
     expect(chatJson.timings?.predicted_per_second ?? 0).toBeGreaterThan(0);
-  }, 30000);
+    expect(chatJson.timings?.draft_n_accepted ?? 0).toBeGreaterThan(0);
+  }, 35000);
+
+  test("minicpm-v-4.6 :25391 advertises multimodal capability", async () => {
+    const res = await fetch("http://127.0.0.1:25391/v1/models", { signal: AbortSignal.timeout(5000) });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      models?: Array<{ capabilities?: string[] }>;
+    };
+    const caps = json.models?.[0]?.capabilities ?? [];
+    expect(caps).toContain("multimodal");
+  });
 
   test("variance-ckpt-eviction CLI flag exists in common/arg.cpp (0 doc-lie)", () => {
     const argCppPath = "/home/toxic/pens/llama/product/godzilla-llama.cpp/common/arg.cpp";
@@ -55,6 +72,16 @@ describe("SHIN live integration gate", () => {
     const src = readFileSync(argCppPath, "utf8");
     expect(src).toContain("--ctx-checkpoints-eviction");
     expect(src).toContain("-ctx-ckpt-e");
+  });
+
+  test("live llama-server binary exposes draft-dflash2, ngram-map-k4v, and checkpoint eviction flags", () => {
+    const bin = "/home/toxic/pens/llama/product/godzilla-int-wt/build-cuda/bin/llama-server";
+    expect(existsSync(bin)).toBe(true);
+    const proc = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 10000 });
+    const out = `${proc.stdout ?? ""}\n${proc.stderr ?? ""}`;
+    expect(out).toContain("draft-dflash2");
+    expect(out).toContain("ngram-map-k4v");
+    expect(out).toContain("--ctx-checkpoints-eviction");
   });
 
   test("public godzillallama.effusionlabs.com serves 200 and updated godzilla.json", async () => {
