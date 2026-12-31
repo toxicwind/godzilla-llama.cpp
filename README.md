@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CUDA: sm_86](https://img.shields.io/badge/CUDA-sm__86%20RTX%203090-76B900.svg)](#verified-benchmarks-same-box-rtx-3090-sm_86)
-[![Branch: godzilla](https://img.shields.io/badge/branch-godzilla-00f0ff.svg)](https://github.com/toxicwind/godzilla-llama.cpp)
+[![Branch: godzilla](https://img.shields.io/badge/branch-main-00f0ff.svg)](https://github.com/toxicwind/godzilla-llama.cpp)
 [![Live Lab](https://img.shields.io/badge/live-godzillallama.effusionlabs.com-ffb533.svg)](https://godzillallama.effusionlabs.com/)
 
 **RTX 3090 (`sm_86`) CUDA optimization & unified multimodal fork of `llama.cpp`.**
@@ -52,7 +52,7 @@ See [docs/benchmarks/vision-cpi-chaos-2026-12-31.md](docs/benchmarks/vision-cpi-
 ## Quickstart (Linux CUDA `sm_86`)
 
 ```bash
-git clone -b godzilla https://github.com/toxicwind/godzilla-llama.cpp.git
+git clone https://github.com/toxicwind/godzilla-llama.cpp.git
 cd godzilla-llama.cpp
 
 cmake -B build-cuda -G Ninja \
@@ -78,7 +78,7 @@ Serve with DFlash2 speculative decoding:
 - **[docs/architecture/GODZILLA_KING.md](docs/architecture/GODZILLA_KING.md)** - Fork mission & build policy
 - **[docs/architecture/GODZILLA_LEDGER.md](docs/architecture/GODZILLA_LEDGER.md)** - Single source of truth (SSOT) for Tier 1 features
 - **[docs/autopsies/BEEL_V040_REMOVAL_AUTOPSY.md](docs/autopsies/BEEL_V040_REMOVAL_AUTOPSY.md)** - Upstream removal autopsy (`beellama v0.4.0`/`v0.5.2`)
-- **[docs/benchmarks/](docs/benchmarks/)** - Same-box RTX 3090 & vision chaos benchmark reports
+- **[docs/benchmarks/](docs/README.md#benchmarks-docsbenchmarks)** - Same-box RTX 3090 & vision chaos benchmark reports
 - **[tools/shin-live-gate.test.ts](tools/shin-live-gate.test.ts)** - Live SSE, draft acceptance, and CLI verification gate
 
 ## Roadmap

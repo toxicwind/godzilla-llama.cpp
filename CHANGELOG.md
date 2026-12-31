@@ -24,7 +24,7 @@
 ## v0.3.2 (2026-07-03)
 
 - **Single-branch consolidation:** `main` is the only published integration branch; merged `quant-god` IQ2_BN; legacy topic branches retired after publish.
-- **Cadre stability:** survive recurrent expand failure after prompt-cache shrink; recurrent shrink/expand around idle-slot cache save. Verified Cadre HumanEval solo-coder 5/5. See [docs/CADRE-INTEGRATION.md](docs/CADRE-INTEGRATION.md).
+- **Cadre stability:** survive recurrent expand failure after prompt-cache shrink; recurrent shrink/expand around idle-slot cache save. Verified Cadre HumanEval solo-coder 5/5. See [docs/architecture/CADRE-INTEGRATION.md](docs/architecture/CADRE-INTEGRATION.md).
 - **`--allow-extended-ctx`:** slot init respects YaRN when `-c` > `n_ctx_train`.
 
 ### Prior integration (kv-god lineage, now on `main`)

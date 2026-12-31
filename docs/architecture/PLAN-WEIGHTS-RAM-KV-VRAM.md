@@ -51,20 +51,20 @@ graph TD
 ```
 
 ### Key Symbols and Code Files
-1. **CLI Registration**: [common/arg.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/common/arg.cpp#L2340-L2352) registers `--kv-ram` and `-nkvo`.
+1. **CLI Registration**: [common/arg.cpp](../../common/arg.cpp#L2340-L2352) registers `--kv-ram` and `-nkvo`.
 2. **Context Parameter Structs**:
-   - Public API: `struct llama_context_params` in [include/llama.h](file:///J:/LLM/engines/godzilla-llama.cpp/include/llama.h#L411)
-   - Internal Context Params: `struct llama_cparams` in [src/llama-cparams.h](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-cparams.h#L13)
+   - Public API: `struct llama_context_params` in [include/llama.h](../../include/llama.h#L411)
+   - Internal Context Params: `struct llama_cparams` in [src/llama-cparams.h](../../src/llama-cparams.h#L13)
 3. **Parameter Mapping**:
-   - `common_context_params_to_llama` in [common/common.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/common/common.cpp#L1693) maps `common_params` to the public API struct.
-   - `llama_context_default_params` in [src/llama-context.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-context.cpp#L8531) sets defaults.
-   - `llama_init_from_model` in [src/llama-context.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-context.cpp#L500) initializes the internal `llama_cparams` from public parameters.
+   - `common_context_params_to_llama` in [common/common.cpp](../../common/common.cpp#L1693) maps `common_params` to the public API struct.
+   - `llama_context_default_params` in [src/llama-context.cpp](../../src/llama-context.cpp#L8531) sets defaults.
+   - `llama_init_from_model` in [src/llama-context.cpp](../../src/llama-context.cpp#L500) initializes the internal `llama_cparams` from public parameters.
 4. **Memory Allocation**:
-   - `llama_model::create_memory` in [src/llama-model.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-model.cpp#L2002) instantiates memory structures.
+   - `llama_model::create_memory` in [src/llama-model.cpp](../../src/llama-model.cpp#L2002) instantiates memory structures.
 5. **Concrete Cache Classes**:
-   - Standard: `llama_kv_cache::llama_kv_cache` in [src/llama-kv-cache.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-kv-cache.cpp#L279)
-   - KVarN: `llama_kv_cache_kvarn` in [src/llama-kv-cache-kvarn.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-kv-cache-kvarn.cpp#L495)
-   - Recurrent State: `llama_memory_recurrent` in [src/llama-memory-recurrent.cpp](file:///J:/LLM/engines/godzilla-llama.cpp/src/llama-memory-recurrent.cpp#L91)
+   - Standard: `llama_kv_cache::llama_kv_cache` in [src/llama-kv-cache.cpp](../../src/llama-kv-cache.cpp#L279)
+   - KVarN: `llama_kv_cache_kvarn` in [src/llama-kv-cache-kvarn.cpp](../../src/llama-kv-cache-kvarn.cpp#L495)
+   - Recurrent State: `llama_memory_recurrent` in [src/llama-memory-recurrent.cpp](../../src/llama-memory-recurrent.cpp#L91)
 
 ---
 
@@ -191,7 +191,7 @@ if (kv_vram_only && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) 
 
 ## Test Plan (Single-GPU 3080 10GB)
 
-### Prerequisites (from [docs/WINDOWS-BUILD-TOOLCHAIN.md](file:///J:/LLM/engines/godzilla-llama.cpp/docs/WINDOWS-BUILD-TOOLCHAIN.md))
+### Prerequisites (from [docs/WINDOWS-BUILD-TOOLCHAIN.md](../guides/WINDOWS-BUILD-TOOLCHAIN.md))
 - Compiler env must be established by prepending the UCRT paths:
   ```bat
   call scripts\env-godzilla-msvc.cmd

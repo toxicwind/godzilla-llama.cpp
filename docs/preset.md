@@ -9,7 +9,7 @@ llama-server --models-preset .\models.ini
 ```
 
 The exact preset argument and preset-only defaults are listed in the
-[BeeLlama argument reference](beellama-args.md#presets).
+[BeeLlama argument reference](guides/beellama-args.md#presets).
 
 ## File format
 
@@ -97,4 +97,4 @@ New presets must use `draft-dflash`, standard q cache names, or `kvarnN` target
 cache names. Do not carry forward TurboQuant/TCQ formats,
 `spec-dflash-cross-ctx`, tree-verifier settings, `GGML_DFLASH_*` variables, or
 `GGML_CUDA_FA_HALF_QUANTS`. The complete redirect and removal list is in
-[Migration from earlier versions](beellama-args.md#migration-from-earlier-versions).
+[Migration from earlier versions](guides/beellama-args.md#migration-from-earlier-versions).
