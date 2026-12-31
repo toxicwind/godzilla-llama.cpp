@@ -17,6 +17,10 @@ Live telemetry & interactive lab: [https://godzillallama.effusionlabs.com/](http
 
 ## Verified Benchmarks (Same-Box RTX 3090 `sm_86`)
 
+<p align="center">
+  <img src="media/demo-rtx3090-bench.png" alt="RTX 3090 sm_86 decode throughput progression and nsys CUDA launch profile" width="100%" />
+</p>
+
 All figures are measured on hardware with matched prompts and draft acceptance (`332 / 340`, `0.9765`). Pre-fix and post-fix baselines are separated explicitly.
 
 | Build / Commit | Workload | Measured | Delta vs Baseline |
@@ -48,6 +52,20 @@ See [docs/benchmarks/vision-cpi-chaos-2026-12-31.md](docs/benchmarks/vision-cpi-
 - **`LLAMA_DFLASH_DEV` (Wave 4 `331c3fa00`, default ON, `=0` kill switch):** Keeps DFlash `layer_inp_dev` and `h_nextn_dev` buffers device-resident with zero-alloc encode bypass.
 - **`rms_norm_f32_vec` (`float4`) & non-FTZ IEEE-754 `godzilla_argmax_f32_rows` (Wave 3 `4573c9e6f`):** Cuts big DtoH (`>= 1 MB`) from `375.69 MB` down to `0.00 MB`.
 - **`LLAMA_DFLASH_PIN_INP` (Wave 5 `3b77afbe7`, `=0` kill switch):** Pins `res->t_inp_embd` to the GPU backend, plus optional `GGML_CUDA_WHT_W8A8` (`OFF` by default).
+
+
+## Architecture
+
+```mermaid
+flowchart LR
+  P[Prompt / Tokens] --> K[sm_86 CUDA Kernels]
+  K --> D[LLAMA_DFLASH_DEV=1]
+  D --> G[CUDA Graph Replay]
+  G --> I[LLAMA_DFLASH_PIN_INP]
+  I --> O[Decoded Output]
+```
+
+Deep dives: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | [docs/README.md](docs/README.md)
 
 ## Quickstart (Linux CUDA `sm_86`)
 
