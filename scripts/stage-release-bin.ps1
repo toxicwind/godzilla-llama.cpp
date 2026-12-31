@@ -28,7 +28,7 @@ if (-not $BuildBin) {
     }
 }
 if (-not $BuildBin -or -not (Test-Path (Join-Path $BuildBin "llama-server.exe"))) {
-    throw "No llama-server.exe under build-king/bin or build/bin. Build first (rebuild_king.cmd)."
+    throw "No llama-server.exe under build-king/bin or build/bin. Build first (scripts/windows/rebuild_king.cmd)."
 }
 if (-not $Dest) { $Dest = Join-Path $RepoRoot "release-bin" }
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null

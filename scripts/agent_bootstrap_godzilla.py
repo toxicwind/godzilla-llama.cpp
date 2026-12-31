@@ -178,11 +178,11 @@ def collect() -> dict:
         if not info["mtp_fix_in_sources"]["all_present"]:
             action = "SOURCES missing MTP fix strings — re-apply patch from docs/AGENT-BUILD-WORKFLOW.md then rebuild_incremental.cmd"
         elif not cache.exists():
-            action = "No build-king cache → run rebuild_king.cmd (long)"
+            action = "No build-king cache → run scripts/windows/rebuild_king.cmd (long)"
         else:
             action = "Patched sources newer than objs → scripts\\rebuild_incremental.cmd (or rebuild_detached.cmd if long)"
     elif not (ROOT / "release-bin" / "llama-server.exe").exists():
-        action = "No release-bin server → scripts\\rebuild_incremental.cmd or rebuild_king.cmd"
+        action = "No release-bin server → scripts\\rebuild_incremental.cmd or scripts/windows/rebuild_king.cmd"
     else:
         action = "release-bin present; if MTP still fails at runtime, rebuild so objs pick up source fix"
 
@@ -191,7 +191,7 @@ def collect() -> dict:
         "bootstrap": f"python {ROOT / 'scripts' / 'agent_bootstrap_godzilla.py'}",
         "incremental": str(ROOT / "scripts" / "rebuild_incremental.cmd"),
         "detached": str(ROOT / "scripts" / "rebuild_detached.cmd"),
-        "clean_full": str(ROOT / "rebuild_king.cmd"),
+        "clean_full": str(ROOT / "scripts/windows/rebuild_king.cmd"),
         "stage_only": f'pwsh -NoProfile -File "{ROOT / "scripts" / "stage-release-bin.ps1"}" -RepoRoot "{ROOT}" -BuildBin "{ROOT / "build-king" / "bin"}"',
     }
     return info

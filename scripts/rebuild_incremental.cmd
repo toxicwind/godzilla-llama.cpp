@@ -23,7 +23,7 @@ if not errorlevel 1 (
 )
 
 if not exist "build-king\CMakeCache.txt" (
-  echo [incremental] No build-king cache. Use rebuild_king.cmd instead.
+  echo [incremental] No build-king cache. Use scripts/windows/rebuild_king.cmd instead.
   echo NO_CACHE >> "%LOG%"
   exit /b 42
 )
