@@ -121,6 +121,14 @@ GGML_BACKEND_API bool    triattention_gpu_gather_k_rows(
     uint32_t n_cells,
     uint32_t kv_cells_per_stream);
 
+
+GGML_BACKEND_API bool godzilla_cuda_argmax_f32_rows(
+    ggml_backend_t backend,
+    const void * logits_dev,
+    int32_t * out_ids_host,
+    int64_t n_vocab,
+    int64_t n_rows);
+
 #ifdef  __cplusplus
 }
 #endif

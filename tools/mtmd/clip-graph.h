@@ -13,6 +13,9 @@
 
 struct build_vit_opts {
     ggml_tensor * attn_mask = nullptr;
+    // optional per-layer masks (size n_layer, nullptr = global attention);
+    // when non-empty it takes precedence over attn_mask
+    std::vector<ggml_tensor *> attn_mask_layers;
 };
 
 struct clip_graph {
@@ -89,6 +92,14 @@ struct clip_graph {
     ggml_tensor * build_inp();
 
     ggml_tensor * build_inp_raw(int channels = 3);
+
+    // qwen-vl style temporal merge: Conv3D(kt=2) split into 2 Conv2D
+    // (patch_embeddings_0 / patch_embeddings_1); n_batch 1 = still image
+    // (both kernels on the same image), n_batch 2 = frame pair
+    ggml_tensor * build_inp_temporal_merge();
+
+    // named "attn_mask" input tensor, f16 with flash attn, f32 otherwise
+    ggml_tensor * build_inp_attn_mask(int64_t n_kv, int64_t n_q);
 
     ggml_tensor * build_norm(
             ggml_tensor * cur,

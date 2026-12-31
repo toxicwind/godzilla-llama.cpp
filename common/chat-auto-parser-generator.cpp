@@ -372,6 +372,44 @@ common_peg_parser analyze_tools::build_tool_parser_tag_tagged(parser_build_conte
     const auto & inputs      = ctx.inputs;
 
     auto until_suffix = p.rule("until-suffix", p.until(arguments.value_suffix));
+    auto string_value = p.rule("arg-string",
+        p.ac(p.tool_arg_string_value(until_suffix) +
+             p.tool_arg_close(p.literal(arguments.value_suffix)), arguments.value_suffix));
+    auto collect_types = [](const json & s, bool & has_str, bool & has_obj, bool & has_arr, bool & has_num, bool & has_bool, bool & has_null) {
+        auto walk = [&](auto && self, const json & node) -> void {
+            if (!node.is_object()) {
+                return;
+            }
+            if (node.contains("type")) {
+                const auto & t = node.at("type");
+                auto mark = [&](const std::string & name) {
+                    if (name == "string") { has_str = true; }
+                    else if (name == "object") { has_obj = true; }
+                    else if (name == "array") { has_arr = true; }
+                    else if (name == "number" || name == "integer") { has_num = true; }
+                    else if (name == "boolean") { has_bool = true; }
+                    else if (name == "null") { has_null = true; }
+                };
+                if (t.is_string()) {
+                    mark(t.get<std::string>());
+                } else if (t.is_array()) {
+                    for (const auto & item : t) {
+                        if (item.is_string()) {
+                            mark(item.get<std::string>());
+                        }
+                    }
+                }
+            }
+            for (const char * key : { "oneOf", "anyOf" }) {
+                if (node.contains(key) && node.at(key).is_array()) {
+                    for (const auto & alt : node.at(key)) {
+                        self(self, alt);
+                    }
+                }
+            }
+        };
+        walk(walk, s);
+    };
 
     common_peg_parser tool_choice = p.choice();
 
@@ -394,17 +432,37 @@ common_peg_parser analyze_tools::build_tool_parser_tag_tagged(parser_build_conte
         std::vector<common_peg_parser> optional_parsers;
         for (const auto & [param_name, param_schema] : properties.items()) {
             bool is_required = required.find(param_name) != required.end();
+            bool has_str = false, has_obj = false, has_arr = false, has_num = false, has_bool = false, has_null = false;
+            collect_types(param_schema, has_str, has_obj, has_arr, has_num, has_bool, has_null);
+            const bool has_non_str = has_obj || has_arr || has_num || has_bool || has_null;
+            auto value_parser = p.eps();
+            if (schema_info.resolves_to_string(param_schema) && has_non_str) {
+                // Tagged values are unquoted text, so a union like
+                // ["string", "null"] cannot be told apart by quoting:
+                // a bare "null" is JSON null, not the string "null".
+                auto json_value = p.choice();
+                if (has_obj)  { json_value |= p.json_object(); }
+                if (has_arr)  { json_value |= p.json_array(); }
+                if (has_num)  { json_value |= p.json_number(); }
+                if (has_bool) { json_value |= p.json_bool(); }
+                if (has_null) { json_value |= p.json_null(); }
+                value_parser = p.gbnf(
+                    p.atomic(p.tool_arg_json_value(json_value) +
+                             p.tool_arg_close(p.literal(arguments.value_suffix))) |
+                        string_value,
+                    "arg-string");
+            } else if (schema_info.resolves_to_string(param_schema)) {
+                value_parser = string_value;
+            } else {
+                value_parser = p.tool_arg_json_value(p.schema(
+                    p.json(), "tool-" + name + "-arg-" + param_name + "-schema", param_schema, false)) +
+                    p.tool_arg_close(p.literal(arguments.value_suffix));
+            }
 
             auto arg =
                 p.tool_arg(p.tool_arg_open(arguments.name_prefix + p.tool_arg_name(p.literal(param_name)) +
                                            arguments.name_suffix) +
-                           arguments.value_prefix +
-                           (schema_info.resolves_to_string(param_schema) ?
-                                p.ac(p.tool_arg_string_value(until_suffix) +
-                                    p.tool_arg_close(p.literal(arguments.value_suffix)), arguments.value_suffix) :
-                                (p.tool_arg_json_value(p.schema(
-                                    p.json(), "tool-" + name + "-arg-" + param_name + "-schema", param_schema, false)) +
-                                    p.tool_arg_close(p.literal(arguments.value_suffix)))));
+                           arguments.value_prefix + value_parser);
 
             auto named_arg = p.rule("tool-" + name + "-arg-" + param_name, arg);
             if (is_required) {

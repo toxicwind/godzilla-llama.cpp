@@ -1268,13 +1268,79 @@ static bool ggml_backend_buft_is_cuda_host(ggml_backend_buffer_type_t buft) {
     return buft->iface.get_name == ggml_backend_cuda_host_buffer_type_name;
 }
 
+// Pinned host buffer reuse pool to avoid cold cudaMallocHost/cudaFreeHost stalls
+// (measured 3.96x slower / 13.79ms vs 3.48ms at 46.86MB on Ryzen 7 8700F + sm_86).
+struct ggml_cuda_pinned_pool_entry {
+    void * ptr;
+    size_t capacity;
+};
+struct ggml_cuda_pinned_pool {
+    std::mutex mu;
+    std::vector<ggml_cuda_pinned_pool_entry> free_list;
+    std::unordered_map<void *, size_t> active_caps;
+    size_t total_free_bytes = 0;
+    static constexpr size_t MAX_ENTRIES = 16;
+    static constexpr size_t MAX_TOTAL_BYTES = 256ull * 1024 * 1024;
+};
+static ggml_cuda_pinned_pool & ggml_cuda_get_pinned_pool() {
+    static ggml_cuda_pinned_pool pool;
+    return pool;
+}
+
 static void ggml_backend_cuda_host_buffer_free_buffer(ggml_backend_buffer_t buffer) {
-    CUDA_CHECK(cudaFreeHost(buffer->context));
+    void * ptr = buffer->context;
+    if (ptr == nullptr) {
+        return;
+    }
+    auto & pool = ggml_cuda_get_pinned_pool();
+    std::lock_guard<std::mutex> lock(pool.mu);
+    size_t cap = buffer->size;
+    auto it = pool.active_caps.find(ptr);
+    if (it != pool.active_caps.end()) {
+        cap = it->second;
+        pool.active_caps.erase(it);
+    }
+    if (cap <= ggml_cuda_pinned_pool::MAX_TOTAL_BYTES / 2) {
+        while (!pool.free_list.empty() &&
+               (pool.free_list.size() >= ggml_cuda_pinned_pool::MAX_ENTRIES ||
+                pool.total_free_bytes + cap > ggml_cuda_pinned_pool::MAX_TOTAL_BYTES)) {
+            auto old = pool.free_list.front();
+            pool.free_list.erase(pool.free_list.begin());
+            pool.total_free_bytes -= old.capacity;
+            CUDA_CHECK(cudaFreeHost(old.ptr));
+        }
+        pool.free_list.push_back({ptr, cap});
+        pool.total_free_bytes += cap;
+        return;
+    }
+    CUDA_CHECK(cudaFreeHost(ptr));
 }
 
 static void * ggml_cuda_host_malloc(size_t size) {
     if (getenv("GGML_CUDA_NO_PINNED") != nullptr) {
         return nullptr;
+    }
+
+    {
+        auto & pool = ggml_cuda_get_pinned_pool();
+        std::lock_guard<std::mutex> lock(pool.mu);
+        int best = -1;
+        size_t best_cap = SIZE_MAX;
+        for (size_t i = 0; i < pool.free_list.size(); ++i) {
+            const size_t c = pool.free_list[i].capacity;
+            if (c >= size && c < best_cap && (c <= size * 2 || c <= 1024 * 1024)) {
+                best = (int)i;
+                best_cap = c;
+            }
+        }
+        if (best >= 0) {
+            void * ptr = pool.free_list[best].ptr;
+            const size_t cap = pool.free_list[best].capacity;
+            pool.total_free_bytes -= cap;
+            pool.free_list.erase(pool.free_list.begin() + best);
+            pool.active_caps[ptr] = cap;
+            return ptr;
+        }
     }
 
     void * ptr = nullptr;
@@ -1287,6 +1353,11 @@ static void * ggml_cuda_host_malloc(size_t size) {
         return nullptr;
     }
 
+    {
+        auto & pool = ggml_cuda_get_pinned_pool();
+        std::lock_guard<std::mutex> lock(pool.mu);
+        pool.active_caps[ptr] = size;
+    }
     return ptr;
 }
 
@@ -1817,6 +1888,10 @@ static bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
     return use_mul_mat_vec_q;
 }
 
+extern "C" bool   godzilla_mmq_few_should_use(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst, int cc);
+extern "C" size_t godzilla_mmq_few_scratch_bytes(const ggml_tensor * src0, const ggml_tensor * src1);
+extern "C" void   godzilla_mmq_few_compute(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, void * scratch_q8_1, cudaStream_t stream);
+
 static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
     GGML_TENSOR_BINARY_OP_LOCALS
 
@@ -1846,6 +1921,12 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     }
     if (ggml_cuda_should_use_mmf(src0->type, cc, warp_size, src0->ne, src0->nb, ne11, /*mul_mat_id =*/ false)) {
         ggml_cuda_mul_mat_f(ctx, src0, src1, nullptr, dst);
+        return;
+    }
+    if (godzilla_mmq_few_should_use(src0, src1, dst, cc)) {
+        const size_t nbytes = godzilla_mmq_few_scratch_bytes(src0, src1);
+        ggml_cuda_pool_alloc<uint8_t> scratch(ctx.pool(), nbytes);
+        godzilla_mmq_few_compute(src0, src1, dst, scratch.get(), ctx.stream());
         return;
     }
     if (ggml_cuda_should_use_mmvq(src0->type, cc, ne11)) {
@@ -2555,7 +2636,26 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
 }
 
 static const void * ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
-    return cgraph->nodes[0];
+    if (cgraph == nullptr || cgraph->n_nodes <= 0) {
+        return nullptr;
+    }
+    // Include node count and key tensor shapes so alternating speculative verify/draft
+    // batch sizes (ne11=1,2,3,4,8) each keep their own cached cudaGraphExec_t instead
+    // of resetting warmup_complete on every shape switch.
+    uint64_t h = (uint64_t)(uintptr_t)cgraph->nodes[0];
+    auto mix = [&](uint64_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    };
+    mix((uint64_t)cgraph->n_nodes);
+    const int idxs[3] = { 0, cgraph->n_nodes / 2, cgraph->n_nodes - 1 };
+    for (int idx : idxs) {
+        const ggml_tensor * n = cgraph->nodes[idx];
+        mix((uint64_t)n->op);
+        for (int d = 0; d < GGML_MAX_DIMS; ++d) {
+            mix((uint64_t)n->ne[d]);
+        }
+    }
+    return (const void *)(uintptr_t)h;
 }
 
 static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph) {
@@ -5658,6 +5758,185 @@ ggml_backend_t ggml_backend_cuda_init(int device) {
     };
 
     return cuda_backend;
+}
+
+
+// Wave 3B: Exact IEEE-754 order-preserving key (no FTZ, -0.0f == +0.0f, NaN rejected, full 32-bit idx)
+__device__ __forceinline__ uint32_t godzilla_ieee_f32_key(const float x) {
+    uint32_t u = __float_as_uint(x);
+    if ((u & 0x7fffffffu) == 0u) u = 0u;
+    return (u & 0x80000000u) ? (~u) : (u | 0x80000000u);
+}
+
+__device__ __forceinline__ void godzilla_argmax_update(uint32_t & best_key, int32_t & best_idx, const float val, const int32_t idx) {
+    const uint32_t u = __float_as_uint(val);
+    if ((u & 0x7fffffffu) > 0x7f800000u) return; // NaN never wins
+    const uint32_t mu = ((u & 0x7fffffffu) == 0u) ? 0u : u;
+    const uint32_t key = (mu & 0x80000000u) ? (~mu) : (mu | 0x80000000u);
+    if (key > best_key || (key == best_key && idx < best_idx)) {
+        best_key = key;
+        best_idx = idx;
+    }
+}
+
+__global__ static void godzilla_argmax_f32_rows_kernel(
+        const float * __restrict__ logits,
+        int32_t * __restrict__ out_ids,
+        const int64_t n_vocab) {
+    const int64_t row = blockIdx.x;
+    const float * x = logits + row * n_vocab;
+    const int tid = threadIdx.x;
+
+    uint32_t best_key = godzilla_ieee_f32_key(-INFINITY);
+    int32_t best_idx = 0;
+
+    const bool aligned = (((uintptr_t)x & 15u) == 0);
+    if (aligned) {
+        const int64_t n4 = n_vocab / 4;
+        const float4 * x4 = (const float4 *)x;
+        for (int64_t i = tid; i < n4; i += blockDim.x) {
+            const float4 v = x4[i];
+            const int32_t base = (int32_t)(i * 4);
+            godzilla_argmax_update(best_key, best_idx, v.x, base + 0);
+            godzilla_argmax_update(best_key, best_idx, v.y, base + 1);
+            godzilla_argmax_update(best_key, best_idx, v.z, base + 2);
+            godzilla_argmax_update(best_key, best_idx, v.w, base + 3);
+        }
+        for (int64_t i = n4 * 4 + tid; i < n_vocab; i += blockDim.x) {
+            godzilla_argmax_update(best_key, best_idx, x[i], (int32_t)i);
+        }
+    } else {
+        for (int64_t i = tid; i < n_vocab; i += blockDim.x) {
+            godzilla_argmax_update(best_key, best_idx, x[i], (int32_t)i);
+        }
+    }
+
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        const uint32_t other_key = __shfl_xor_sync(0xffffffffu, best_key, offset);
+        const int32_t other_idx = __shfl_xor_sync(0xffffffffu, best_idx, offset);
+        if (other_key > best_key || (other_key == best_key && other_idx < best_idx)) {
+            best_key = other_key;
+            best_idx = other_idx;
+        }
+    }
+
+    __shared__ uint32_t s_key[32];
+    __shared__ int32_t s_idx[32];
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    if (lane == 0) {
+        s_key[warp] = best_key;
+        s_idx[warp] = best_idx;
+    }
+    __syncthreads();
+
+    if (warp == 0) {
+        best_key = s_key[lane];
+        best_idx = s_idx[lane];
+        for (int offset = 16; offset > 0; offset >>= 1) {
+            const uint32_t other_key = __shfl_xor_sync(0xffffffffu, best_key, offset);
+            const int32_t other_idx = __shfl_xor_sync(0xffffffffu, best_idx, offset);
+            if (other_key > best_key || (other_key == best_key && other_idx < best_idx)) {
+                best_key = other_key;
+                best_idx = other_idx;
+            }
+        }
+        if (lane == 0) {
+            out_ids[row] = best_idx;
+        }
+    }
+}
+
+extern "C" GGML_BACKEND_API bool godzilla_cuda_argmax_f32_rows(
+        ggml_backend_t backend,
+        const void * logits_dev,
+        int32_t * out_ids_host,
+        int64_t n_vocab,
+        int64_t n_rows) {
+    if (!backend || !logits_dev || !out_ids_host || n_vocab <= 0 || n_rows <= 0 || n_rows > 1024) {
+        return false;
+    }
+    if (!ggml_backend_is_cuda(backend)) {
+        return false;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    static int32_t * d_argmax[GGML_CUDA_MAX_DEVICES] = {};
+    const int dev = cuda_ctx->device;
+    if (dev < 0 || dev >= GGML_CUDA_MAX_DEVICES) {
+        return false;
+    }
+    if (d_argmax[dev] == nullptr) {
+        if (cudaMalloc(&d_argmax[dev], 1024 * sizeof(int32_t)) != cudaSuccess) {
+            return false;
+        }
+    }
+    cudaStream_t stream = cuda_ctx->stream();
+    godzilla_argmax_f32_rows_kernel<<<(uint32_t)n_rows, 1024, 0, stream>>>(
+        (const float *)logits_dev, d_argmax[dev], n_vocab);
+    const cudaError_t err = cudaMemcpyAsync(
+        out_ids_host, d_argmax[dev], (size_t)n_rows * sizeof(int32_t), cudaMemcpyDeviceToHost, stream);
+    return err == cudaSuccess;
+}
+
+extern "C" GGML_BACKEND_API void * godzilla_cuda_alloc_dev(
+        ggml_backend_t backend,
+        size_t nbytes) {
+    if (!backend || nbytes == 0 || !ggml_backend_is_cuda(backend)) {
+        return nullptr;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    ggml_cuda_set_device(cuda_ctx->device);
+    void * ptr = nullptr;
+    if (cudaMalloc(&ptr, nbytes) != cudaSuccess) {
+        return nullptr;
+    }
+    return ptr;
+}
+
+extern "C" GGML_BACKEND_API void godzilla_cuda_free_dev(
+        ggml_backend_t backend,
+        void * ptr) {
+    if (!ptr) {
+        return;
+    }
+    if (backend && ggml_backend_is_cuda(backend)) {
+        ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+        ggml_cuda_set_device(cuda_ctx->device);
+    }
+    cudaFree(ptr);
+}
+
+extern "C" GGML_BACKEND_API bool godzilla_cuda_copy2d_d2d(
+        ggml_backend_t backend,
+        const void * src_dev,
+        size_t src_pitch,
+        void * dst_dev,
+        size_t dst_pitch,
+        size_t width_bytes,
+        size_t height) {
+    if (!backend || !src_dev || !dst_dev || width_bytes == 0 || height == 0 || !ggml_backend_is_cuda(backend)) {
+        fprintf(stderr, "godzilla_cuda_copy2d_d2d bad args: backend=%p is_cuda=%d src=%p dst=%p w=%zu h=%zu\n",
+                (void*)backend, backend ? (int)ggml_backend_is_cuda(backend) : -1, src_dev, dst_dev, width_bytes, height);
+        return false;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    cudaStream_t stream = cuda_ctx->stream();
+    const cudaError_t err = cudaMemcpy2DAsync(
+        dst_dev, dst_pitch, src_dev, src_pitch, width_bytes, height, cudaMemcpyDeviceToDevice, stream);
+    if (err != cudaSuccess) {
+        fprintf(stderr, "godzilla_cuda_copy2d_d2d cudaMemcpy2DAsync failed: %s (src=%p dst=%p sp=%zu dp=%zu w=%zu h=%zu)\n",
+                cudaGetErrorString(err), src_dev, dst_dev, src_pitch, dst_pitch, width_bytes, height);
+        return false;
+    }
+    return true;
+}
+
+extern "C" GGML_BACKEND_API bool godzilla_cuda_sync_backend(ggml_backend_t backend) {
+    if (!backend || !ggml_backend_is_cuda(backend)) {
+        return false;
+    }
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+    return cudaStreamSynchronize(cuda_ctx->stream()) == cudaSuccess;
 }
 
 GGML_BACKEND_DL_IMPL(ggml_backend_cuda_reg)

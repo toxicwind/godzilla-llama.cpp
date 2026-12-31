@@ -1203,7 +1203,7 @@ static common_chat_params common_chat_params_init_gpt_oss(const common_chat_temp
                 p.literal("<|channel|>final") + constraint + p.literal("<|message|>") +
                 p.content(p.schema(p.json(), "response-format-schema", inputs.json_schema)));
 
-            return p.zero_or_more(start + analysis) + start + response_format;
+            return p.zero_or_more(start + (analysis | preamble)) + start + response_format;
         }
 
         if (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE) {
@@ -2725,6 +2725,176 @@ static common_chat_params common_chat_params_init_laguna(const common_chat_templ
     return data;
 }
 
+// Muse Glimmer recipient protocol, adapted from upstream parsers/muse-glimmer.cpp
+static common_chat_params common_chat_params_init_muse_glimmer(const common_chat_template & tmpl,
+                                                               const autoparser::generation_params & inputs) {
+    common_chat_params data;
+    data.prompt = common_chat_template_direct_apply_impl(tmpl, inputs);
+    data.generation_prompt = "<|start|>assistant";
+    data.format = COMMON_CHAT_FORMAT_PEG_NATIVE;
+    data.supports_thinking = true;
+    data.preserved_tokens = {"<|start|>", "<|message|>", "<|eom|>", "<atem:function_calls>", "<atem:invoke", "<atem:parameter"};
+    data.message_delimiters = {
+        { COMMON_CHAT_ROLE_ASSISTANT, "<|start|>assistant" },
+        { COMMON_CHAT_ROLE_USER, "<|start|>user" },
+        { COMMON_CHAT_ROLE_SYSTEM, "<|start|>system" },
+        { COMMON_CHAT_ROLE_TOOL, "<|start|>tool" },
+    };
+    if (inputs.has_continuation()) {
+        const auto & msg = inputs.continue_msg;
+        data.generation_prompt = "<|start|>assistant to=self<|message|>" + msg.reasoning_content;
+        if (inputs.continue_final_message == COMMON_CHAT_CONTINUATION_CONTENT) {
+            data.generation_prompt += "<|eom|><|start|>assistant to=user<|message|>" + msg.render_content();
+        }
+        data.prompt += data.generation_prompt;
+    }
+    auto extract_reasoning = inputs.reasoning_format != COMMON_REASONING_FORMAT_NONE;
+    auto has_tools = inputs.tools.is_array() && !inputs.tools.empty();
+    auto has_response_format = inputs.json_schema.is_object() && !inputs.json_schema.empty();
+    auto include_grammar = has_response_format || (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE);
+    auto parser = build_chat_peg_parser([&](common_chat_peg_builder & p) {
+        auto message = p.literal("<|message|>");
+        auto eom = p.literal("<|eom|>");
+        auto start = p.rule("start", p.literal("<|start|>assistant"));
+        if (!extract_reasoning && !include_grammar) {
+            return start + p.content(p.rest());
+        }
+        if (extract_reasoning) {
+            p.rule("analysis", p.literal(" to=self") + message + p.reasoning(p.until("<|eom|>")) + eom);
+        } else {
+            p.rule("analysis", p.literal(" to=self") + message + p.content(p.until("<|eom|>")) + eom);
+        }
+        auto analysis = p.ref("analysis");
+        p.rule("preamble", p.literal(" to=commentary") + message + p.content(p.until("<|eom|>")) + eom);
+        auto preamble = p.ref("preamble");
+        auto recipient = p.optional(p.literal(" to=user"));
+        auto final_msg = p.rule("final", recipient + message + p.content(p.until("<|eom|>")));
+        if (has_response_format) {
+            auto response_json = p.content(p.schema(p.json(), "response-format-schema", inputs.json_schema));
+            auto response_format = p.rule("response-format", recipient + message +
+                ((p.literal("```json") + p.space() + response_json + p.space() + p.literal("```")) | response_json));
+            return p.zero_or_more(start + (analysis | preamble)) + start + response_format;
+        }
+        if (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE) {
+            const std::string close_param = "</atem:parameter>";
+            auto string_value = p.rule("atem-arg-string",
+                p.ac(p.tool_arg_string_value(p.until(close_param)) + p.tool_arg_close(p.literal(close_param)), close_param));
+            auto collect_types = [](const json & s, bool & has_str, bool & has_obj, bool & has_arr, bool & has_num, bool & has_bool, bool & has_null) {
+                auto walk = [&](auto && self, const json & node) -> void {
+                    if (!node.is_object()) {
+                        return;
+                    }
+                    if (node.contains("type")) {
+                        const auto & t = node.at("type");
+                        auto mark = [&](const std::string & name) {
+                            if (name == "string") { has_str = true; }
+                            else if (name == "object") { has_obj = true; }
+                            else if (name == "array") { has_arr = true; }
+                            else if (name == "number" || name == "integer") { has_num = true; }
+                            else if (name == "boolean") { has_bool = true; }
+                            else if (name == "null") { has_null = true; }
+                        };
+                        if (t.is_string()) {
+                            mark(t.get<std::string>());
+                        } else if (t.is_array()) {
+                            for (const auto & item : t) {
+                                if (item.is_string()) {
+                                    mark(item.get<std::string>());
+                                }
+                            }
+                        }
+                    }
+                    for (const char * key : { "oneOf", "anyOf" }) {
+                        if (node.contains(key) && node.at(key).is_array()) {
+                            for (const auto & alt : node.at(key)) {
+                                self(self, alt);
+                            }
+                        }
+                    }
+                };
+                walk(walk, s);
+            };
+            auto tool_choice = p.choice();
+            foreach_function(inputs.tools, [&](const json & tool) {
+                const auto & function = tool.at("function");
+                const std::string name = function.at("name");
+                auto params = function.contains("parameters") ? function.at("parameters") : json::object();
+                std::vector<common_peg_parser> arg_rules;
+                if (params.contains("properties") && params.at("properties").is_object()) {
+                    auto schema_info = common_schema_info();
+                    schema_info.resolve_refs(params);
+                    for (const auto & [prop_name, prop_schema] : params.at("properties").items()) {
+                        auto value_parser = p.eps();
+                        bool has_str = false, has_obj = false, has_arr = false, has_num = false, has_bool = false, has_null = false;
+                        collect_types(prop_schema, has_str, has_obj, has_arr, has_num, has_bool, has_null);
+                        const bool has_non_str = has_obj || has_arr || has_num || has_bool || has_null;
+                        if (schema_info.resolves_to_string(prop_schema) && has_non_str) {
+                            // ATEM values are unquoted text, so a union like
+                            // ["string", "null"] cannot be told apart by quoting:
+                            // a bare "null" is JSON null, not the string "null".
+                            auto json_value = p.choice();
+                            if (has_obj)  { json_value |= p.json_object(); }
+                            if (has_arr)  { json_value |= p.json_array(); }
+                            if (has_num)  { json_value |= p.json_number(); }
+                            if (has_bool) { json_value |= p.json_bool(); }
+                            if (has_null) { json_value |= p.json_null(); }
+                            value_parser = p.gbnf(
+                                p.atomic(p.tool_arg_json_value(json_value) +
+                                         p.tool_arg_close(p.literal(close_param))) |
+                                    string_value,
+                                "atem-arg-string");
+                        } else if (schema_info.resolves_to_string(prop_schema)) {
+                            value_parser = string_value;
+                        } else {
+                            value_parser = p.tool_arg_json_value(
+                                p.schema(p.json(), "tool-" + name + "-arg-" + prop_name + "-schema", prop_schema, false))
+                                + p.tool_arg_close(p.literal(close_param));
+                        }
+                        arg_rules.push_back(p.tool_arg(
+                            p.tool_arg_open(p.literal("<atem:parameter name=\"") + p.tool_arg_name(p.literal(prop_name)) + p.literal("\">"))
+                            + value_parser));
+                    }
+                }
+                auto args = p.eps();
+                if (!arg_rules.empty()) {
+                    args = p.zero_or_more(p.choice(arg_rules) + p.space());
+                }
+                auto open = p.tool_open(p.literal("<|start|>assistant to=") + p.tool_name(p.literal(name)) + message);
+                auto body = p.rule("tool-" + name,
+                    p.literal("<atem:function_calls>") + p.space() + p.literal("<atem:invoke name=\"" + name + "\">") + p.space()
+                    << p.tool_args(args)
+                    << p.tool_close(p.literal("</atem:invoke>") + p.space() + p.literal("</atem:function_calls>")));
+                tool_choice |= p.tool(open + body);
+            });
+            auto more = inputs.parallel_tool_calls ? p.zero_or_more(eom + tool_choice) : p.eps();
+            auto tool_calls = p.rule("tool-calls", tool_choice + more);
+            if (inputs.tool_choice == COMMON_CHAT_TOOL_CHOICE_REQUIRED) {
+                return p.zero_or_more(start + (analysis | preamble)) + tool_calls;
+            }
+            auto trailing_calls = p.optional(eom + tool_calls);
+            return p.zero_or_more(start + (analysis | preamble)) + (tool_calls | (start + final_msg + trailing_calls));
+        }
+        return p.zero_or_more(start + (analysis | preamble)) + start + final_msg;
+    });
+    data.parser = parser.save();
+    if (include_grammar) {
+        data.grammar_lazy = false;
+        data.grammar = build_grammar([&](const common_grammar_builder & builder) {
+            foreach_function(inputs.tools, [&](const json & tool) {
+                const auto & function = tool.at("function");
+                auto schema = function.contains("parameters") ? function.at("parameters") : json::object();
+                builder.resolve_refs(schema);
+            });
+            if (has_response_format) {
+                auto schema = inputs.json_schema;
+                builder.resolve_refs(schema);
+            }
+            parser.build_grammar(builder, data.grammar_lazy);
+        });
+    }
+    return data;
+}
+
 std::optional<common_chat_params> common_chat_try_specialized_template(
         const common_chat_template &          tmpl,
         const std::string &                   src,
@@ -2745,6 +2915,12 @@ std::optional<common_chat_params> common_chat_try_specialized_template(
         src.find("</assistant>") != std::string::npos) {
         LOG_DBG("Using specialized template: Laguna\n");
         return common_chat_params_init_laguna(tmpl, params);
+    }
+
+    // Muse Glimmer recipient protocol
+    if (src.find("<atem:function_calls>") != std::string::npos && src.find("<|eom|>") != std::string::npos) {
+        LOG_DBG("Using specialized template: Muse Glimmer\n");
+        return common_chat_params_init_muse_glimmer(tmpl, params);
     }
 
     // GPT-OSS - has unique channel-based structure that needs dedicated handler

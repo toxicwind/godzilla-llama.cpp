@@ -479,10 +479,14 @@ struct server_slot {
     }
 
     bool uses_dflash() const {
-        return task && std::find(
+        return task && (std::find(
                 task->params.speculative.types.begin(),
                 task->params.speculative.types.end(),
-                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task->params.speculative.types.end();
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task->params.speculative.types.end() ||
+            std::find(
+                task->params.speculative.types.begin(),
+                task->params.speculative.types.end(),
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) != task->params.speculative.types.end());
     }
 
     void add_token(const completion_token_output & token) {
@@ -1445,6 +1449,11 @@ private:
             slots.emplace_back();
         }
 
+        // grammar-as-a-drafter needs the target vocab even when no draft
+        // model is loaded; wire ctx_tgt unconditionally (ctx_dft stays
+        // draft-only, set in the has_spec block above)
+        params_base.speculative.draft.ctx_tgt = ctx_tgt;
+
         // try speculative decoding
         if (ctx_tgt_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_NO) {
             try {
@@ -1957,8 +1966,24 @@ private:
             // TODO: tmp until backend sampling is fully implemented
             if (backend_sampling) {
                 llama_set_sampler(ctx_tgt, slot.id, common_sampler_get(slot.smpl.get()));
+                llama_set_seq_argmax_only(ctx_tgt, slot.id, false);
             } else {
                 llama_set_sampler(ctx_tgt, slot.id, nullptr);
+                const auto & sp = task.params.sampling;
+                const bool pure_greedy =
+                    slot.can_speculate() &&
+                    sp.temp <= 0.0f &&
+                    sp.n_probs == 0 &&
+                    !need_pre_sample_logits &&
+                    sp.grammar.empty() &&
+                    sp.logit_bias.empty() &&
+                    sp.penalty_repeat == 1.0f &&
+                    sp.penalty_freq == 0.0f &&
+                    sp.penalty_present == 0.0f &&
+                    sp.dry_multiplier == 0.0f &&
+                    sp.xtc_probability == 0.0f &&
+                    sp.reasoning_budget_tokens < 0;
+                llama_set_seq_argmax_only(ctx_tgt, slot.id, pure_greedy);
             }
 
             SLT_TRC(slot, "sampler chain: %s\n", common_sampler_print(slot.smpl.get()).c_str());
@@ -1972,7 +1997,11 @@ private:
         const bool task_uses_dflash = std::find(
                 task.params.speculative.types.begin(),
                 task.params.speculative.types.end(),
-                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task.params.speculative.types.end();
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != task.params.speculative.types.end() ||
+            std::find(
+                task.params.speculative.types.begin(),
+                task.params.speculative.types.end(),
+                COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) != task.params.speculative.types.end();
         if (slot.can_speculate() && task_uses_dflash) {
             slot.adaptive_dm.configure(task.params.speculative);
             const int base_n_max = common_speculative_n_max(&task.params.speculative);
@@ -3345,6 +3374,9 @@ static std::list<common_prompt_checkpoint>::iterator select_checkpoint_victim(
                             /* .id_last  = */ slot.sampled,
                             /* .prompt   = */ &slot.spec_prompt,
                             /* .result   = */ &slot.spec_draft,
+                            /* .grammar  = */ &slot.task->params.sampling.grammar,
+                            /* .grammar_keys = */ &slot.task->params.sampling.grammar_keys,
+                            /* .grammar_keys_required = */ slot.task->params.sampling.grammar_keys_required,
                         };
 
                         drafting.push_back(&slot);

@@ -338,10 +338,144 @@ static void group_norm_f32_cuda(
     }
 }
 
+
+// Wave 3: single-pass vectorized float4 RMSNorm (caches x in registers, eliminates 2nd global read)
+template <int block_size, int vpt, bool do_multiply = false, bool do_add = false>
+static __global__ void rms_norm_f32_vec(
+        const float * x,
+        float *       dst,
+        const int     ncols,
+        const int64_t stride_row,
+        const int64_t stride_channel,
+        const int64_t stride_sample,
+        const float   eps,
+        const float * mul = nullptr,
+        const int64_t mul_stride_row = 0,
+        const int64_t mul_stride_channel = 0,
+        const int64_t mul_stride_sample = 0,
+        const uint3   mul_nrows_packed = make_uint3(0, 0, 0),
+        const uint3   mul_nchannels_packed = make_uint3(0, 0, 0),
+        const uint3   mul_nsamples_packed = make_uint3(0, 0, 0),
+        const float * add = nullptr,
+        const int64_t add_stride_row = 0,
+        const int64_t add_stride_channel = 0,
+        const int64_t add_stride_sample = 0,
+        const uint3   add_nrows_packed = make_uint3(0, 0, 0),
+        const uint3   add_nchannels_packed = make_uint3(0, 0, 0),
+        const uint3   add_nsamples_packed = make_uint3(0, 0, 0)) {
+    ggml_cuda_pdl_lc();
+    const int nrows     = gridDim.x;
+    const int nchannels = gridDim.y;
+    const int row       = blockIdx.x;
+    const int channel   = blockIdx.y;
+    const int sample    = blockIdx.z;
+    const int tid       = threadIdx.x;
+
+    const float4 * x4   = (const float4 *)(x   + sample*stride_sample + channel*stride_channel + row*stride_row);
+    float4 *       dst4 = (float4       *)(dst + ((sample*nchannels + channel)*nrows + row)*ncols);
+
+    const float4 * mul4 = nullptr;
+    if constexpr (do_multiply) {
+        const uint32_t mul_row     = fastmodulo(row, mul_nrows_packed);
+        const uint32_t mul_channel = fastmodulo(channel, mul_nchannels_packed);
+        const uint32_t mul_sample  = fastmodulo(sample, mul_nsamples_packed);
+        mul4 = (const float4 *)(mul + mul_sample * mul_stride_sample + mul_channel * mul_stride_channel + mul_row * mul_stride_row);
+    }
+
+    const float4 * add4 = nullptr;
+    if constexpr (do_add) {
+        const uint32_t add_row     = fastmodulo(row, add_nrows_packed);
+        const uint32_t add_channel = fastmodulo(channel, add_nchannels_packed);
+        const uint32_t add_sample  = fastmodulo(sample, add_nsamples_packed);
+        add4 = (const float4 *)(add + add_sample * add_stride_sample + add_channel * add_stride_channel + add_row * add_stride_row);
+    }
+
+    const int ncols4 = ncols / 4;
+    float4 xs[vpt];
+    float  tmp = 0.0f;
+
+    ggml_cuda_pdl_sync();
+#pragma unroll
+    for (int k = 0; k < vpt; ++k) {
+        const int i = tid + k * block_size;
+        if (i < ncols4) {
+            xs[k] = x4[i];
+            tmp += xs[k].x*xs[k].x + xs[k].y*xs[k].y + xs[k].z*xs[k].z + xs[k].w*xs[k].w;
+        }
+    }
+
+    extern __shared__ float s_sum[];
+    tmp = block_reduce<block_reduce_method::SUM, block_size>(tmp, s_sum);
+    const float scale = rsqrtf(tmp / ncols + eps);
+
+#pragma unroll
+    for (int k = 0; k < vpt; ++k) {
+        const int i = tid + k * block_size;
+        if (i < ncols4) {
+            float4 r = make_float4(scale*xs[k].x, scale*xs[k].y, scale*xs[k].z, scale*xs[k].w);
+            if constexpr (do_multiply) {
+                const float4 m = mul4[i];
+                r.x *= m.x; r.y *= m.y; r.z *= m.z; r.w *= m.w;
+            }
+            if constexpr (do_add) {
+                const float4 a = add4[i];
+                r.x += a.x; r.y += a.y; r.z += a.z; r.w += a.w;
+            }
+            dst4[i] = r;
+        }
+    }
+}
+
+static inline bool rms_norm_can_vec(
+        const float * x, const float * dst, const int ncols,
+        const int64_t s1, const int64_t s2, const int64_t s3,
+        const float * mul = nullptr, const int64_t ms1 = 0, const int64_t ms2 = 0, const int64_t ms3 = 0, const uint32_t mul_ncols = 0,
+        const float * add = nullptr, const int64_t as1 = 0, const int64_t as2 = 0, const int64_t as3 = 0, const uint32_t add_ncols = 0) {
+    if (ncols <= 0 || (ncols & 3) != 0) return false;
+    if (ncols / 4 > 4096) return false;
+    if ((((uintptr_t)x | (uintptr_t)dst) & 15u) != 0) return false;
+    if (((s1 | s2 | s3) & 3) != 0) return false;
+    if (mul != nullptr) {
+        if ((int)mul_ncols != ncols) return false;
+        if (((uintptr_t)mul & 15u) != 0) return false;
+        if (((ms1 | ms2 | ms3) & 3) != 0) return false;
+    }
+    if (add != nullptr) {
+        if ((int)add_ncols != ncols) return false;
+        if (((uintptr_t)add & 15u) != 0) return false;
+        if (((as1 | as2 | as3) & 3) != 0) return false;
+    }
+    return true;
+}
+
+#define RMS_NORM_VEC_LAUNCH(BS, VPT, DO_MUL, DO_ADD) \
+    do { \
+        const dim3 block_dims(BS, 1, 1); \
+        const ggml_cuda_kernel_launch_params launch_params = {blocks_num, block_dims, block_dims.x > WARP_SIZE ? 32 * sizeof(float) : 0, stream}; \
+        ggml_cuda_kernel_launch(rms_norm_f32_vec<BS, VPT, DO_MUL, DO_ADD>, launch_params, \
+            x, dst, ncols, stride_row, stride_channel, stride_sample, eps, \
+            mul, mul_stride_row, mul_stride_channel, mul_stride_sample, mul_nrows_packed, mul_nchannels_packed, mul_nsamples_packed, \
+            add, add_stride_row, add_stride_channel, add_stride_sample, add_nrows_packed, add_nchannels_packed, add_nsamples_packed); \
+    } while (0)
+
 static void rms_norm_f32_cuda(
         const float * x, float * dst, const int ncols, const int nrows, const int nchannels, const int nsamples,
         const int64_t stride_row, const int64_t stride_channel, const int64_t stride_sample, const float eps, cudaStream_t stream) {
     const dim3 blocks_num(nrows, nchannels, nsamples);
+    if (rms_norm_can_vec(x, dst, ncols, stride_row, stride_channel, stride_sample)) {
+        const float * mul = nullptr; const int64_t mul_stride_row = 0, mul_stride_channel = 0, mul_stride_sample = 0;
+        const uint3 mul_nrows_packed = make_uint3(0,0,0), mul_nchannels_packed = make_uint3(0,0,0), mul_nsamples_packed = make_uint3(0,0,0);
+        const float * add = nullptr; const int64_t add_stride_row = 0, add_stride_channel = 0, add_stride_sample = 0;
+        const uint3 add_nrows_packed = make_uint3(0,0,0), add_nchannels_packed = make_uint3(0,0,0), add_nsamples_packed = make_uint3(0,0,0);
+        const int n4 = ncols / 4;
+        if      (n4 <= 32)   RMS_NORM_VEC_LAUNCH(32,   1, false, false);
+        else if (n4 <= 128)  RMS_NORM_VEC_LAUNCH(128,  1, false, false);
+        else if (n4 <= 256)  RMS_NORM_VEC_LAUNCH(256,  1, false, false);
+        else if (n4 <= 512)  RMS_NORM_VEC_LAUNCH(512,  1, false, false);
+        else if (n4 <= 1024) RMS_NORM_VEC_LAUNCH(1024, 1, false, false);
+        else                 RMS_NORM_VEC_LAUNCH(1024, 4, false, false);
+        return;
+    }
     if (ncols < 1024) {
         const dim3 block_dims(256, 1, 1);
         const ggml_cuda_kernel_launch_params launch_params = {blocks_num, block_dims, block_dims.x > WARP_SIZE ? 32 * sizeof(float): 0, stream};
@@ -410,6 +544,18 @@ static void rms_norm_mul_f32_cuda(const float *  x,
         const uint3 mul_nrows_packed     = init_fastdiv_values(mul_nrows);
         const uint3 mul_nchannels_packed = init_fastdiv_values(mul_nchannels);
         const uint3 mul_nsamples_packed  = init_fastdiv_values(mul_nsamples);
+        if (rms_norm_can_vec(x, dst, ncols, stride_row, stride_channel, stride_sample, mul, mul_stride_row, mul_stride_channel, mul_stride_sample, mul_ncols)) {
+            const int64_t add_stride_row = 0, add_stride_channel = 0, add_stride_sample = 0;
+            const uint3 add_nrows_packed = make_uint3(0,0,0), add_nchannels_packed = make_uint3(0,0,0), add_nsamples_packed = make_uint3(0,0,0);
+            const int n4 = ncols / 4;
+            if      (n4 <= 32)   RMS_NORM_VEC_LAUNCH(32,   1, true, false);
+            else if (n4 <= 128)  RMS_NORM_VEC_LAUNCH(128,  1, true, false);
+            else if (n4 <= 256)  RMS_NORM_VEC_LAUNCH(256,  1, true, false);
+            else if (n4 <= 512)  RMS_NORM_VEC_LAUNCH(512,  1, true, false);
+            else if (n4 <= 1024) RMS_NORM_VEC_LAUNCH(1024, 1, true, false);
+            else                 RMS_NORM_VEC_LAUNCH(1024, 4, true, false);
+            return;
+        }
         if (ncols < 1024) {
             const dim3 block_dims(256, 1, 1);
             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{blocks_num, block_dims, block_dims.x > WARP_SIZE ? 32 * sizeof(float): 0, stream};
@@ -437,6 +583,16 @@ static void rms_norm_mul_f32_cuda(const float *  x,
         const uint3 add_nrows_packed     = init_fastdiv_values(add_nrows);
         const uint3 add_nchannels_packed = init_fastdiv_values(add_nchannels);
         const uint3 add_nsamples_packed  = init_fastdiv_values(add_nsamples);
+        if (rms_norm_can_vec(x, dst, ncols, stride_row, stride_channel, stride_sample, mul, mul_stride_row, mul_stride_channel, mul_stride_sample, mul_ncols, add, add_stride_row, add_stride_channel, add_stride_sample, add_ncols)) {
+            const int n4 = ncols / 4;
+            if      (n4 <= 32)   RMS_NORM_VEC_LAUNCH(32,   1, true, true);
+            else if (n4 <= 128)  RMS_NORM_VEC_LAUNCH(128,  1, true, true);
+            else if (n4 <= 256)  RMS_NORM_VEC_LAUNCH(256,  1, true, true);
+            else if (n4 <= 512)  RMS_NORM_VEC_LAUNCH(512,  1, true, true);
+            else if (n4 <= 1024) RMS_NORM_VEC_LAUNCH(1024, 1, true, true);
+            else                 RMS_NORM_VEC_LAUNCH(1024, 4, true, true);
+            return;
+        }
         if (ncols < 1024) {
             const dim3 block_dims(256, 1, 1);
             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{blocks_num, block_dims,block_dims.x > WARP_SIZE ? 32 * sizeof(float): 0, stream};

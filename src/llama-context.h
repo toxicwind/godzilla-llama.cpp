@@ -115,6 +115,10 @@ struct llama_context {
     void set_embeddings (bool value);
     void set_embeddings_nextn(bool value, bool masked);
     void set_embeddings_layer_inp(uint32_t lid, bool enable);
+    void set_embeddings_layer_inp_dev(bool enable);
+    void * get_embeddings_layer_inp_dev();
+    void * get_embeddings_nextn_dev();
+    void set_dflash_dev_src(const void * dev_ptr, size_t row_floats, size_t row_offset);
     void set_nextn_layer_offset(int32_t offset);
     void set_causal_attn(bool value);
     void set_warmup(bool value);
@@ -252,6 +256,7 @@ public:
         uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only = false, size_t * sizes = nullptr);
 
     bool set_sampler(llama_seq_id seq_id, llama_sampler * sampler);
+    void set_seq_argmax_only(llama_seq_id seq_id, bool enable);
 
 private:
     llm_graph_params graph_params(
@@ -304,6 +309,18 @@ private:
     // populated when cparams.output_layer_inp[il] is true
     std::vector<buffer_view<float>> embd_layer_inp;
 
+    // Wave 4: LLAMA_DFLASH_DEV device-resident buffers for zero-PCIe DFlash handoff
+    std::vector<uint32_t> layer_inp_dev_ids;
+    void *         layer_inp_dev         = nullptr;
+    size_t         layer_inp_dev_bytes   = 0;
+    ggml_backend_t layer_inp_dev_backend = nullptr;
+    void *         h_nextn_dev           = nullptr;
+    size_t         h_nextn_dev_bytes     = 0;
+    ggml_backend_t h_nextn_dev_backend   = nullptr;
+    const void *   dflash_dev_src            = nullptr;
+    size_t         dflash_dev_src_row_floats = 0;
+    size_t         dflash_dev_src_row_offset = 0;
+
     struct sampling_info {
         // !samplers.empty() to check if any samplers are active
         std::map<llama_seq_id, llama_sampler *> samplers;
@@ -316,6 +333,10 @@ private:
         std::vector<uint32_t> logits_count;
         std::vector<uint32_t> probs_count;
         std::vector<uint32_t> candidates_count;
+
+        // Wave 3B: on-GPU greedy argmax bypass (avoids full [n_out, n_vocab] logits D2H copy)
+        std::map<llama_seq_id, bool> argmax_only_seqs;
+        std::vector<llama_token>     argmax_ids;
 
         // optimization
         std::vector<llama_token> token_ids_full_vocab;

@@ -33,7 +33,7 @@ enum resize_algo {
     RESIZE_ALGO_BILINEAR, // stretch to target resolution
     RESIZE_ALGO_BICUBIC, // center-crop when aspect ratio doesn't match
     RESIZE_ALGO_BICUBIC_PILLOW,
-    // RESIZE_ALGO_LANCZOS, // TODO
+    RESIZE_ALGO_LANCZOS, // Pillow lanczos (support 3), via the pillow resampler
 };
 
 // Padding style for img_tool::resize
@@ -102,6 +102,13 @@ struct clip_hparams {
     int32_t sam_n_head  = 0;
     int32_t sam_n_embd  = 0;
 
+    // Muse Glimmer vision (sparse-window pattern, patch-temporal, video compression)
+    int32_t muse_glimmer_patch_temporal = 0;
+    int32_t muse_glimmer_sparse_factor  = 0;
+    int32_t video_pool_factor           = 1;
+    int32_t video_max_frame_tokens      = 0;
+    int32_t video_max_frames            = 0;
+
     // Granite4 Vision
     std::vector<int32_t> proj_spatial_offsets;
     int32_t downsample_query_side;
@@ -139,6 +146,21 @@ struct clip_hparams {
         image_min_pixels = (custom_image_min_tokens > 0 ? custom_image_min_tokens : n_tokens_min) * patch_area;
         image_max_pixels = (custom_image_max_tokens > 0 ? custom_image_max_tokens : n_tokens_max) * patch_area;
         warmup_image_size = static_cast<int>(std::sqrt(image_max_pixels));
+    }
+
+    // cap the max image tokens to n_tokens, unless the user sets a custom max;
+    // warmup reserves the final max, so no image needs a bigger compute buffer
+    void set_default_max_tokens(int n_tokens) {
+        GGML_ASSERT(n_tokens > 0);
+        const int merge      = std::max(1, n_merge);
+        const int patch_area = patch_size * patch_size * merge * merge;
+        if (custom_image_max_tokens <= 0 && (image_max_pixels <= 0 || image_max_pixels > n_tokens * patch_area)) {
+            image_max_pixels = n_tokens * patch_area;
+        }
+        image_min_pixels = std::min(image_min_pixels, image_max_pixels);
+        const int n_max_tokens   = image_max_pixels > 0 ? image_max_pixels / patch_area : n_tokens;
+        const int n_tok_per_side = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(n_max_tokens))));
+        warmup_image_size = n_tok_per_side * patch_size * merge;
     }
 
     void set_warmup_n_tokens(int n_tokens) {
