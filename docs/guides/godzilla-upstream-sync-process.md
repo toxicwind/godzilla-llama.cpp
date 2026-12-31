@@ -5,7 +5,7 @@
 **Canonical remote:** `origin` → https://github.com/atomicmilkshake/godzilla-llama.cpp.git  
 **Workspace journal:** `<operator-private-journal>` (append after every sync session)
 
-This document is the repeatable workflow for checking upstreams, triaging diffs, applying safe ports, running regression gates, and recording results. Related integration plans: [godzilla-llama-cpp-plan.md](godzilla-llama-cpp-plan.md), [bitnet-godzilla-integration-plan.md](bitnet-godzilla-integration-plan.md).
+This document is the repeatable workflow for checking upstreams, triaging diffs, applying safe ports, running regression gates, and recording results. Related integration plans: [GODZILLA_INTEGRATION_PLAN.md](../architecture/GODZILLA_INTEGRATION_PLAN.md), [BITNET.md](../architecture/BITNET.md).
 
 ---
 
@@ -397,8 +397,8 @@ cd build && ctest -R "triattention|copilot-coalesce" --output-on-failure
 
 ## 9. Related docs
 
-- [godzilla-llama-cpp-plan.md](godzilla-llama-cpp-plan.md) — phased roadmap
-- [bitnet-godzilla-integration-plan.md](bitnet-godzilla-integration-plan.md) — BitNet hybrid D→A plan
+- [GODZILLA_INTEGRATION_PLAN.md](../architecture/GODZILLA_INTEGRATION_PLAN.md) — phased roadmap
+- [BITNET.md](../architecture/BITNET.md) — BitNet hybrid D→A plan
 - [godzilla-llama.cpp/docs/BITNET.md](../architecture/BITNET.md) — BitNet parity + merge checklist
 - [godzilla-llama.cpp/docs/TRIATTENTION.md](../architecture/TRIATTENTION.md) — TriAttention CLI/API
 - [vendor/bitnet/VENDOR.md](../../vendor/bitnet/VENDOR.md) — BitNet pin record

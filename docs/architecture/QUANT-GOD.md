@@ -1,7 +1,7 @@
 # IQ2_BN weight quant (merged into `main`)
 
 **Status:** `quant-god` merged into `main` on **2026-07-01** (IQ2_BN **kept** — ctest 9/9 after merge).  
-**Phase:** Godzilla Phase 2 weight quants ([godzilla-llama-cpp-plan.md](../../docs/godotzilla-llama-cpp-plan.md))
+**Phase:** Godzilla Phase 2 weight quants ([GODZILLA_INTEGRATION_PLAN.md](GODZILLA_INTEGRATION_PLAN.md))
 
 > Historical branch name: `quant-god`. All new work uses `main` only.
 
