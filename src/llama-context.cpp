@@ -1733,6 +1733,27 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             return nullptr;
         }
 
+#ifdef GGML_USE_CUDA
+        if (res->t_inp_embd != nullptr &&
+                (dflash_dev_src != nullptr || (model.arch == LLM_ARCH_DFLASH && ubatch.embd != nullptr))) {
+            static const bool pin_inp_enabled = []() {
+                const char * e = getenv("LLAMA_DFLASH_PIN_INP");
+                if (e != nullptr && (e[0] == '0' || e[0] == 'n' || e[0] == 'N')) {
+                    return false;
+                }
+                return true;
+            }();
+            if (pin_inp_enabled) {
+                for (const auto & bp : backend_ptrs) {
+                    if (bp && ggml_backend_dev_type(ggml_backend_get_device(bp)) == GGML_BACKEND_DEVICE_TYPE_GPU) {
+                        ggml_backend_sched_set_tensor_backend(sched.get(), res->t_inp_embd, bp);
+                        break;
+                    }
+                }
+            }
+        }
+#endif
+
         if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
             ret = GGML_STATUS_ALLOC_FAILED;
