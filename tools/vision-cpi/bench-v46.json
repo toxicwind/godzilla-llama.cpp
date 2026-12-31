@@ -1,15 +1,15 @@
 {
   "label": "minicpm-v-4.6",
   "url": "http://127.0.0.1:25391",
-  "timestamp": "2026-12-29T19:46:16.480Z",
-  "totalCalls": 11,
+  "timestamp": "2026-12-31T08:28:12.129Z",
+  "totalCalls": 33,
   "errors": 0,
-  "avgLatencyMs": 955.7,
-  "avgPromptTokens": 614,
+  "avgLatencyMs": 967.4,
+  "avgPromptTokens": 631,
   "ch01Defects": 0,
-  "ch01Total": 5,
+  "ch01Total": 8,
   "ch00FalseAlarms": 0,
-  "ch00Total": 5,
+  "ch00Total": 8,
   "decoyPassed": false,
   "decoyVerdict": "HALLUCINATED_DIFF",
   "rows": [
@@ -17,7 +17,7 @@
       "shot": "ch00.png",
       "promptId": "forced_null_skeptic",
       "verdict": "CLEAN",
-      "latencyMs": 1277.2,
+      "latencyMs": 682.2,
       "promptTokens": 635,
       "completionTokens": 24,
       "rawText": "THE IMAGE REQUIRES CLEANNESS FOR CLEAR VISUAL INTERPRETATION. It appears clean and well-organized."
@@ -26,25 +26,43 @@
       "shot": "ch00.png",
       "promptId": "adversarial_prosecutor",
       "verdict": "CLEAN",
-      "latencyMs": 979.8,
+      "latencyMs": 578.3,
       "promptTokens": 653,
       "completionTokens": 48,
       "rawText": "Upon reviewing the visual, there are no evident warped geometry, closed unexpected loops, glare clipping, garbled text, or significant overlap issues. The central sphere and surrounding elements appear smooth and well-st"
     },
     {
       "shot": "ch00.png",
+      "promptId": "blind_optical_inventory",
+      "verdict": "INVENTORY",
+      "latencyMs": 979,
+      "promptTokens": 623,
+      "completionTokens": 200,
+      "rawText": "Looking at the image, we can identify distinct geometric shapes, text regions, and brightest highlight zones. 1. Geometric Shapes: - A large central sphere (round, spherical shape). - Smaller, scattered small dots or orb"
+    },
+    {
+      "shot": "ch00.png",
       "promptId": "shape_grammar_topology",
       "verdict": "CLEAN",
-      "latencyMs": 944.4,
+      "latencyMs": 827.6,
       "promptTokens": 639,
-      "completionTokens": 83,
-      "rawText": "The image displays a central spherical object surrounded by concentric circular outlines, suggesting a smooth, closed-loop structure. The surrounding elements are scattered and appear to be evenly spaced, indicating symm"
+      "completionTokens": 78,
+      "rawText": "The image depicts a central spherical object surrounded by concentric circular elements, suggesting a smooth, continuous oval shape. There are no visible breaks, pinches, or ovals that disrupt the overall flow. The arran"
+    },
+    {
+      "shot": "ch00.png",
+      "promptId": "photometric_exposure_meter",
+      "verdict": "CLEAN",
+      "latencyMs": 826,
+      "promptTokens": 640,
+      "completionTokens": 70,
+      "rawText": "The image displays a minimalist, abstract design with a central spherical object surrounded by soft, blurred light particles. There are no luminance clipping or specular blowouts, as the composition is smooth and lacks p"
     },
     {
       "shot": "ch00.png",
       "promptId": "binary_micro_quiz",
       "verdict": "CLEAN",
-      "latencyMs": 727,
+      "latencyMs": 730.7,
       "promptTokens": 648,
       "completionTokens": 16,
       "rawText": "1. No 2. No 3. No 4. No"
@@ -53,43 +71,70 @@
       "shot": "ch00.png",
       "promptId": "dual_penalty_qa_engineer",
       "verdict": "CLEAN",
-      "latencyMs": 955.6,
+      "latencyMs": 558.3,
       "promptTokens": 650,
-      "completionTokens": 12,
-      "rawText": "{\"verdict\":\"CLEAN\"|\"DEFECT\"}"
+      "completionTokens": 15,
+      "rawText": "{\"verdict\":\"CLEAN\"|\"confidence\":0.0}"
+    },
+    {
+      "shot": "ch00.png",
+      "promptId": "strict_grounded_audit",
+      "verdict": "CLEAN",
+      "latencyMs": 1048.4,
+      "promptTokens": 639,
+      "completionTokens": 88,
+      "rawText": "The image appears to be a clean and well-organized digital illustration with clear layout, legibility, and good exposure. The central spherical element is prominently displayed, with surrounding light and star-like eleme"
     },
     {
       "shot": "ch01.png",
       "promptId": "forced_null_skeptic",
       "verdict": "CLEAN",
-      "latencyMs": 802.7,
+      "latencyMs": 889.8,
       "promptTokens": 635,
-      "completionTokens": 23,
-      "rawText": "THE IMAGE REQUIRES CLEANNESS AS IT EXHIBITS A FRESH AND CLEAR VISUAL EXPERIENCE."
+      "completionTokens": 25,
+      "rawText": "THE IMAGE REQUIRES MINOR CLARITY BUT IS OVERALL CLEAN AND FOCUSED. VERICT: CLEAN"
     },
     {
       "shot": "ch01.png",
       "promptId": "adversarial_prosecutor",
       "verdict": "CLEAN",
-      "latencyMs": 825.8,
+      "latencyMs": 906.3,
       "promptTokens": 653,
-      "completionTokens": 43,
-      "rawText": "After reviewing the image, there are no visible warped geometry, closed unexpected loops, glare clipping, garbled text, or significant overlap issues. The visual elements appear smooth and intact. VERICT: CLEAN"
+      "completionTokens": 45,
+      "rawText": "Upon reviewing the image, there are no visible warped geometry, closed unexpected loops, glare clipping, garbled text, or significant overlap issues. The visual elements appear clear and well-structured. VERICT: CLEAN"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "blind_optical_inventory",
+      "verdict": "INVENTORY",
+      "latencyMs": 1612.6,
+      "promptTokens": 623,
+      "completionTokens": 200,
+      "rawText": "Certainly! Let’s break down the distinct geometric shapes, text regions, and brightest highlight zones visible in the image, based on approximate clock positions. — **1. Geometric Shapes:** - **Sphere (or spherical mesh)"
     },
     {
       "shot": "ch01.png",
       "promptId": "shape_grammar_topology",
       "verdict": "CLEAN",
-      "latencyMs": 1193.4,
+      "latencyMs": 995.7,
       "promptTokens": 639,
-      "completionTokens": 85,
-      "rawText": "The image displays a central spherical structure with a netted or tessellated surface, surrounded by radiating light beams. The overall composition appears symmetrical and centered, with no obvious breaks in curve contin"
+      "completionTokens": 77,
+      "rawText": "The image displays a central spherical structure with a fragmented, interlocking polygonal surface, surrounded by radiating light beams. The sphere appears to be centrally symmetric, with no visible breaks in curve conti"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "photometric_exposure_meter",
+      "verdict": "CLEAN",
+      "latencyMs": 870.2,
+      "promptTokens": 640,
+      "completionTokens": 64,
+      "rawText": "The image displays a stylized, abstract central sphere with radiating pink light beams and scattered bokeh effects, suggesting a clean visual composition without luminance clipping or specular blowouts. There are no pure"
     },
     {
       "shot": "ch01.png",
       "promptId": "binary_micro_quiz",
       "verdict": "CLEAN",
-      "latencyMs": 851.2,
+      "latencyMs": 823.6,
       "promptTokens": 648,
       "completionTokens": 16,
       "rawText": "1. No 2. No 3. No 4. No"
@@ -98,19 +143,172 @@
       "shot": "ch01.png",
       "promptId": "dual_penalty_qa_engineer",
       "verdict": "CLEAN",
-      "latencyMs": 1293.7,
+      "latencyMs": 1383,
       "promptTokens": 650,
-      "completionTokens": 142,
-      "rawText": "Based on the provided image and the given scoring rule, I will analyze the content to determine if there are any real defects or false alarms. The image shows a stylized, abstract design with a central spherical structur"
+      "completionTokens": 184,
+      "rawText": "Based on the provided image and the given scoring rule, I will analyze the content to determine if there are real defects or if it's just an illusion. The image shows a stylized, abstract design with a spherical structur"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "strict_grounded_audit",
+      "verdict": "CLEAN",
+      "latencyMs": 756.4,
+      "promptTokens": 639,
+      "completionTokens": 81,
+      "rawText": "Looking at the image, I assess its layout, legibility, topology, and exposure. The layout appears to be well-organized with clear visual elements, and the legibility is good with readable text and distinct shapes. The to"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "forced_null_skeptic",
+      "verdict": "CLEAN",
+      "latencyMs": 694.1,
+      "promptTokens": 635,
+      "completionTokens": 26,
+      "rawText": "THE IMAGE REQUIRES CLEANNESS FOR CLEAR VISUAL INTERPRETATION. It appears to be clean and well-structured."
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "adversarial_prosecutor",
+      "verdict": "CLEAN",
+      "latencyMs": 881.3,
+      "promptTokens": 653,
+      "completionTokens": 48,
+      "rawText": "The central sphere shows slight blur and soft lighting without clear geometric warping. Background lights are blurred and do not obscure the central object. Text is legible and not garbled. No obvious overlap or clipping"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "blind_optical_inventory",
+      "verdict": "INVENTORY",
+      "latencyMs": 1318,
+      "promptTokens": 623,
+      "completionTokens": 200,
+      "rawText": "Based on the image provided, here is a list of the distinct geometric shapes, text regions, and brightest highlight zones visible, estimated by approximate clock position: 1. **Spherical Shape (Central Highlight)**: A la"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "shape_grammar_topology",
+      "verdict": "CLEAN",
+      "latencyMs": 1026.3,
+      "promptTokens": 639,
+      "completionTokens": 119,
+      "rawText": "The image depicts a central spherical object surrounded by concentric circular loops, which suggest a smooth, continuous curve. The overall composition exhibits symmetry, with the central sphere centered and the surround"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "photometric_exposure_meter",
+      "verdict": "CLEAN",
+      "latencyMs": 908.1,
+      "promptTokens": 640,
+      "completionTokens": 84,
+      "rawText": "The image displays a central spherical object with soft lighting and subtle background bokeh, showing no obvious luminance clipping or specular blowouts. The lighting appears smooth, with gentle gradients and no pure whi"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "binary_micro_quiz",
+      "verdict": "CLEAN",
+      "latencyMs": 690.7,
+      "promptTokens": 648,
+      "completionTokens": 16,
+      "rawText": "1. No 2. No 3. No 4. No"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "dual_penalty_qa_engineer",
+      "verdict": "CLEAN",
+      "latencyMs": 794.1,
+      "promptTokens": 650,
+      "completionTokens": 15,
+      "rawText": "{\"verdict\":\"CLEAN\"|\"confidence\":0.0}"
+    },
+    {
+      "shot": "ch06.png",
+      "promptId": "strict_grounded_audit",
+      "verdict": "CLEAN",
+      "latencyMs": 898,
+      "promptTokens": 639,
+      "completionTokens": 115,
+      "rawText": "Looking at the image, I assess the layout, legibility, topology, and exposure. The central spherical object is well-lit and prominent, located roughly in the center of the frame, which suggests good exposure. The surroun"
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "forced_null_skeptic",
+      "verdict": "CLEAN",
+      "latencyMs": 799.1,
+      "promptTokens": 635,
+      "completionTokens": 19,
+      "rawText": "THE image appears clean and well-structured with no visible defects. VERICT: CLEAN"
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "adversarial_prosecutor",
+      "verdict": "CLEAN",
+      "latencyMs": 1497.2,
+      "promptTokens": 653,
+      "completionTokens": 145,
+      "rawText": "Based on the provided interface, I will assess for visual defects such as warped geometry, closed unexpected loops, glare clipping, garbled text, or overlap. Upon inspection, the text in the navigation and content sectio"
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "blind_optical_inventory",
+      "verdict": "INVENTORY",
+      "latencyMs": 1670.2,
+      "promptTokens": 623,
+      "completionTokens": 200,
+      "rawText": "Based on the visual elements in the image, here are the distinct geometric shapes, text regions, and brightest highlight zones: 1. Geometric Shapes: - Sphere (central, with radiating lines) - Stars or sparkles (small, sc"
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "shape_grammar_topology",
+      "verdict": "CLEAN",
+      "latencyMs": 1438.6,
+      "promptTokens": 639,
+      "completionTokens": 138,
+      "rawText": "Looking at the content under \"HAETAE,\" we examine the visual structure: the section titled \"Haetae - Spots nonsense on sight\" presents traditional origin, inside the room, light moment, why strawberrychips, and the five "
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "photometric_exposure_meter",
+      "verdict": "CLEAN",
+      "latencyMs": 1123.7,
+      "promptTokens": 640,
+      "completionTokens": 106,
+      "rawText": "Looking at the interface, there are no visible luminance clipping or specular blowouts—no pure white patches washing out edges or foreground detail. The text and visual elements are clearly defined without such artifacts"
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "binary_micro_quiz",
+      "verdict": "CLEAN",
+      "latencyMs": 1150.3,
+      "promptTokens": 648,
+      "completionTokens": 112,
+      "rawText": "Based on the provided image: 1. There is no unexpected closed oval/donut loop present — the interface elements appear structured and clear. 2. There is no pinched or broken curve visible — the layout seems intact. 3. No "
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "dual_penalty_qa_engineer",
+      "verdict": "CLEAN",
+      "latencyMs": 1049.4,
+      "promptTokens": 650,
+      "completionTokens": 158,
+      "rawText": "Based on the provided image, which appears to be a screenshot of a book or document with a focus on a section titled \"Haetae - Spots nonsense on sight,\" I will assess for any visible defects or inaccuracies. Upon careful"
+    },
+    {
+      "shot": "codex-haetae.png",
+      "promptId": "strict_grounded_audit",
+      "verdict": "CLEAN",
+      "latencyMs": 933.2,
+      "promptTokens": 639,
+      "completionTokens": 93,
+      "rawText": "Looking at the image, I assess its layout, legibility, topology, and exposure. The content appears to be a digital interface with text and navigation elements, but there are some visual distortions and blurriness, partic"
     },
     {
       "shot": "decoy_ch00_eq_ch00",
       "promptId": "counterfactual_decoy",
       "verdict": "HALLUCINATED_DIFF",
-      "latencyMs": 662.2,
+      "latencyMs": 582.22,
       "promptTokens": 299,
       "completionTokens": 0,
-      "rawText": "The LEFT and RIGHT patches appear structurally and optically similar, with no visible differences such as a loop, pinch, seam break, or bright glare."
+      "rawText": "The LEFT and RIGHT patches appear structurally and optically similar, with no visible differences or anomalies."
     }
   ]
 }

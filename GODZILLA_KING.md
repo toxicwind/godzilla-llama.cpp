@@ -95,3 +95,8 @@ to this tree is name/feature-level only (see provenance ledger): any
 feature taken from ollama gets a ledger row — origin repo + full commit
 SHA, what was taken, what was refused and why. No vendored ollama
 executables, no runtime dependency on an ollama install.
+
+## Live SHIN Benchmark Snapshot (2026-12-31)
+
+- **Text/Spec (`:25383` `build-cuda`, `--parallel 4`, `draft-dflash2`):** `code_ts_sse` cold wake `102.50 tok/s` (`92/217` draft), `repeat_code_edit` warm `195.15 tok/s` (`130/202`), `short_json` warm `250.65 tok/s` (`54/63`, `85.7%`).
+- **Vision (`:25391` `MiniCPM-V-4.6`, `tools/vision-cpi/chaos-bench.ts`):** `33` calls, `0` errors, `967.4 ms` avg (`724.3 ms` run 1), `631` avg prompt tokens, `ch01Defects=0/8`, `ch00FalseAlarms=0/8`, `decoyPassed=false` (`HALLUCINATED_DIFF`). See `docs/benchmarks/shin-live-2026-12-31.md`.
