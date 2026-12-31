@@ -3,13 +3,11 @@
 Verified recon 2026-07-16. Goal: aggregate every cutting-edge optimization from the
 llama.cpp-class forks under `J:\LLM\engines` into the godzilla tree.
 
-## Base state (verified)
-- godzilla HEAD is **59 commits behind** `llama-org/master` (merge-base 2026-07-08).
-- `GGML_TYPE` enum: slots **0..61 used**, `GGML_TYPE_COUNT = 62`. Next free = **62**.
-- Already integrated: TurboQuant turbo2/3/4 + TCQ (42-46,55), TQ3_1S/TQ4_1S weight (47,48),
-  BitNet I2_S/I8_S/TL1/TL2 (56-59), ik IQ2_BN/Q8_K64 (60,61), Q1_0 (41), Q2_0/Q2_1 (53,54),
-  Q3_0/Q3_1 (51,52), Q6_0/Q6_1 (49,50), DFlash, MTP, DeepSeek-3.2 indexer (deepseek32.cpp),
-  GLM-DSA arch (glm-dsa.cpp), adaptive_p sampler, adaptive-DM controllers, TriAttention.
+## Base state (reconciled 2026-12-23 against `GODZILLA_LEDGER.md`)
+- Note: the original 2026-07-16 recon below was stale on several enum slots and weight claims. Authoritative SSOT: [`GODZILLA_LEDGER.md`](GODZILLA_LEDGER.md).
+- `GGML_TYPE` enum (`ggml/include/ggml.h`): `GGML_TYPE_COUNT = 66`. Slot **62 = FREE**, `63 = TURBO2_0`, `64 = TURBO3_0`, `65 = TURBO4_0`. `Q1_0=41`, `Q2_0=42`, `Q6_0=43`, `Q6_1=44`, `Q3_0=45`, `Q3_1=46`, `Q2_1=48`, `IQ2_BN=60`, `Q8_K64=61`.
+- Already integrated: TurboQuant `TURBO2_0`/`TURBO3_0`/`TURBO4_0` + TCQ (slots 63-65), BitNet `I2_S`/`I8_S`/`TL1`/`TL2` (via `vendor/bitnet`, GGUF ids 36-39), ik `IQ2_BN`/`Q8_K64` (60, 61), `Q1_0`/`Q2_0`/`Q2_1`/`Q3_0`/`Q3_1`/`Q6_0`/`Q6_1`, DFlash, MTP, DeepSeek-3.2 indexer (`deepseek32.cpp` + `GGML_OP_LIGHTNING_INDEXER`), GLM-DSA arch (`glm-dsa.cpp`), `adaptive_p` sampler, adaptive-DM controllers, TriAttention.
+- **NOT present at HEAD (stale claim corrected):** `TQ3_1S`/`TQ4_1S` weights are NOT present at HEAD per `GODZILLA_LEDGER.md` (no `GGML_TYPE_TQ3_1S` in `ggml/include/ggml.h`; only legacy references in `CHANGELOG.md`, this plan, and `tests/test-removed-cache-types-static.py`).
 
 ## Remotes wired
 origin, llama-org, upstream/beellama-upstream, buun-source, tq3-source, bitnet-upstream,
@@ -18,13 +16,11 @@ Not-yet-added: ik_llama, prism, atomic, johndpope, alesha (all cloned locally un
 
 ## Execution order (each item = own branch, build-verified before merge to godzilla)
 
-### Tier 1 — clean, self-contained, no enum conflict
-1. **mmproj layer-swap** (AutoWHEELx2) — 589 lines, new files `common/llama_mmproj_pool.{cpp,h}`
-   + hooks in clip/mtmd/server-context/ggml-backend/arg. VRAM valve for vision projectors.
-2. **K-cache mean-centering** `--kv-mean-center` (prism) — softmax-invariant Q4_0 K quality win.
-   Files: `tools/kv-mean-center/`, guards in llama-kv-cache/context/graph. Measured KLD 0.00144->0.00111.
-3. **spec-tuner** (ik) — epsilon-greedy MAB online spec-decode tuner. `common/spec-tuner.{h,cpp}`.
-4. **variance-based checkpoint eviction** (ik) — smarter-than-LRU prompt-cache eviction. server-context.
+### Tier 1 - DONE (merged to local `godzilla`, see `GODZILLA_LEDGER.md`)
+1. **mmproj layer-swap** (AutoWHEELx2) - **DONE** (branch `tier1/mmproj-pool`, merge `178e6c6c8`). `common/llama_mmproj_pool.{cpp,h}` + hooks in clip/mtmd/server-context/ggml-backend/arg. VRAM valve for vision projectors.
+2. **K-cache mean-centering** `--kv-mean-center` (prism) - **DONE** (branch `tier1/kv-mean-center`, merge `9a8935067`). `common/kv-mean-center.{cpp,h}`, `tools/kv-mean-center/`, guards in llama-kv-cache/context/graph. Measured KLD 0.00144->0.00111.
+3. **spec-tuner** (ik) - **DONE (adapted)** (branch `tier1/spec-tuner`, merge `3a0297b03`). Epsilon-greedy MAB online spec-decode tuner. `common/spec-tuner.{h,cpp}`.
+4. **variance-based checkpoint eviction** (ik) - **DONE** (branch `tier1/variance-ckpt-eviction`, merge `5dd5d73b7`). Smarter-than-LRU prompt-cache eviction in `server-context`.
 
 ### Tier 2 — medium, new ggml op
 5. **fused GGML_OP_LIGHTNING_INDEXER** (mainline #24231 via autowheel) — replaces composed-op

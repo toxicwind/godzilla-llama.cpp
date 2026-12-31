@@ -1,0 +1,21 @@
+{
+  "name": "@godzilla-llama/vision-cpi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Modular, domain-agnostic CPI visual QA pipeline owned by godzilla-llama.cpp",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "bin": {
+    "vision-cpi": "./index.ts"
+  },
+  "engines": {
+    "bun": ">=1.4.6"
+  },
+  "scripts": {
+    "inspect": "bun ./index.ts",
+    "test": "bun test ./cpi.test.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "label": "minicpm-v-4.6",
+  "url": "http://127.0.0.1:25391",
+  "timestamp": "2026-12-29T19:46:16.480Z",
+  "totalCalls": 11,
+  "errors": 0,
+  "avgLatencyMs": 955.7,
+  "avgPromptTokens": 614,
+  "ch01Defects": 0,
+  "ch01Total": 5,
+  "ch00FalseAlarms": 0,
+  "ch00Total": 5,
+  "decoyPassed": false,
+  "decoyVerdict": "HALLUCINATED_DIFF",
+  "rows": [
+    {
+      "shot": "ch00.png",
+      "promptId": "forced_null_skeptic",
+      "verdict": "CLEAN",
+      "latencyMs": 1277.2,
+      "promptTokens": 635,
+      "completionTokens": 24,
+      "rawText": "THE IMAGE REQUIRES CLEANNESS FOR CLEAR VISUAL INTERPRETATION. It appears clean and well-organized."
+    },
+    {
+      "shot": "ch00.png",
+      "promptId": "adversarial_prosecutor",
+      "verdict": "CLEAN",
+      "latencyMs": 979.8,
+      "promptTokens": 653,
+      "completionTokens": 48,
+      "rawText": "Upon reviewing the visual, there are no evident warped geometry, closed unexpected loops, glare clipping, garbled text, or significant overlap issues. The central sphere and surrounding elements appear smooth and well-st"
+    },
+    {
+      "shot": "ch00.png",
+      "promptId": "shape_grammar_topology",
+      "verdict": "CLEAN",
+      "latencyMs": 944.4,
+      "promptTokens": 639,
+      "completionTokens": 83,
+      "rawText": "The image displays a central spherical object surrounded by concentric circular outlines, suggesting a smooth, closed-loop structure. The surrounding elements are scattered and appear to be evenly spaced, indicating symm"
+    },
+    {
+      "shot": "ch00.png",
+      "promptId": "binary_micro_quiz",
+      "verdict": "CLEAN",
+      "latencyMs": 727,
+      "promptTokens": 648,
+      "completionTokens": 16,
+      "rawText": "1. No 2. No 3. No 4. No"
+    },
+    {
+      "shot": "ch00.png",
+      "promptId": "dual_penalty_qa_engineer",
+      "verdict": "CLEAN",
+      "latencyMs": 955.6,
+      "promptTokens": 650,
+      "completionTokens": 12,
+      "rawText": "{\"verdict\":\"CLEAN\"|\"DEFECT\"}"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "forced_null_skeptic",
+      "verdict": "CLEAN",
+      "latencyMs": 802.7,
+      "promptTokens": 635,
+      "completionTokens": 23,
+      "rawText": "THE IMAGE REQUIRES CLEANNESS AS IT EXHIBITS A FRESH AND CLEAR VISUAL EXPERIENCE."
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "adversarial_prosecutor",
+      "verdict": "CLEAN",
+      "latencyMs": 825.8,
+      "promptTokens": 653,
+      "completionTokens": 43,
+      "rawText": "After reviewing the image, there are no visible warped geometry, closed unexpected loops, glare clipping, garbled text, or significant overlap issues. The visual elements appear smooth and intact. VERICT: CLEAN"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "shape_grammar_topology",
+      "verdict": "CLEAN",
+      "latencyMs": 1193.4,
+      "promptTokens": 639,
+      "completionTokens": 85,
+      "rawText": "The image displays a central spherical structure with a netted or tessellated surface, surrounded by radiating light beams. The overall composition appears symmetrical and centered, with no obvious breaks in curve contin"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "binary_micro_quiz",
+      "verdict": "CLEAN",
+      "latencyMs": 851.2,
+      "promptTokens": 648,
+      "completionTokens": 16,
+      "rawText": "1. No 2. No 3. No 4. No"
+    },
+    {
+      "shot": "ch01.png",
+      "promptId": "dual_penalty_qa_engineer",
+      "verdict": "CLEAN",
+      "latencyMs": 1293.7,
+      "promptTokens": 650,
+      "completionTokens": 142,
+      "rawText": "Based on the provided image and the given scoring rule, I will analyze the content to determine if there are any real defects or false alarms. The image shows a stylized, abstract design with a central spherical structur"
+    },
+    {
+      "shot": "decoy_ch00_eq_ch00",
+      "promptId": "counterfactual_decoy",
+      "verdict": "HALLUCINATED_DIFF",
+      "latencyMs": 662.2,
+      "promptTokens": 299,
+      "completionTokens": 0,
+      "rawText": "The LEFT and RIGHT patches appear structurally and optically similar, with no visible differences such as a loop, pinch, seam break, or bright glare."
+    }
+  ]
+}

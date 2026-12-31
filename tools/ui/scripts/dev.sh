@@ -55,7 +55,7 @@ echo "📝 Note: Make sure to start llama-server separately if needed"
 cd tools/ui
 # Use --insecure-http-parser to handle malformed HTTP responses from llama-server
 # (some responses have both Content-Length and Transfer-Encoding headers)
-storybook dev -p 6006 --ci & NODE_OPTIONS="--insecure-http-parser" vite dev --host 0.0.0.0 &
+storybook dev -p 6006 --ci & NODE_OPTIONS="--insecure-http-parser" vite dev --host 127.0.0.1 &
 
 # Wait for all background processes
 wait

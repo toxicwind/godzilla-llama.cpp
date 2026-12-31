@@ -1,3 +1,5 @@
+> **Godzilla fork note (2026-12-23):** This file is the upstream BeeLlama.cpp reference inherited by `godzilla-llama.cpp`. Do not treat the BeeLlama compatibility note below ("TurboQuant/TCQ cache types and their GGUF formats are removed") as Godzilla's state: Godzilla retains `TURBO2_0`/`TURBO3_0`/`TURBO4_0` (slots 63-65), TriAttention, BitNet (`I2_S`/`I8_S`/`TL1`/`TL2`), ik quants (`IQ2_BN`/`Q8_K64`), and merged Tier 1 features (`mmproj-swap-layers`, `--kv-mean-center`, `--spec-autotune`, variance checkpoint eviction). See [`GODZILLA_LEDGER.md`](GODZILLA_LEDGER.md) as the single source of truth (SSOT).
+
 # BeeLlama.cpp development guide
 
 BeeLlama.cpp is Anbeeld's llama.cpp fork. The fork tracks upstream closely and

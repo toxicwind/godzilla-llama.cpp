@@ -29,7 +29,27 @@ Remotes already wired on this repo:
 - **Godzilla must be rebuilt** from this tree (CUDA sm_86 for RTX 3080).  
 - Thin PE + DLL packs: always run with **cwd = binary directory**.
 
-## Windows rebuild (STOP — read before library hunting)
+## Live Linux build (`pens`, CUDA 13.5, `sm_86`, RTX 3090)
+
+Primary active build host as of 2026-12-23 is Linux (`pens`):
+
+- **GPU / Toolkit:** NVIDIA GeForce RTX 3090 (`sm_86`, 24 GB VRAM), CUDA Toolkit 13.5 (`/opt/cuda`), `cmake` 4.5.1, `ninja`, `gcc` 16.2.1.
+- **Live binary:** `build-gpu/bin/llama-server` (currently serving `:25122` embeddings and `:25391` MiniCPM-V-4.6; do not overwrite in place while live daemons run).
+- **Isolated candidate build directory:** use a separate git worktree (e.g. `godzilla-v23-wt`) and `build-gpu-v23/` for upstream merges, smoke-testing on a temporary port before any cutover.
+- **Recommended throttled CMake flags** (use `nice -n 10` so live serving stays responsive):
+
+```bash
+nice -n 10 cmake -S . -B build-gpu-v23 -G Ninja \
+  -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 \
+  -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA_FA=ON \
+  -DGGML_CUDA_GRAPHS=ON -DGGML_CUDA_KVARN=ON \
+  -DGGML_CCACHE=ON -DLLAMA_CURL=OFF
+nice -n 10 cmake --build build-gpu-v23 --parallel 4
+```
+
+- **Provenance SSOT:** [`GODZILLA_LEDGER.md`](GODZILLA_LEDGER.md).
+
+## Windows rebuild (legacy archive - STOP, read before library hunting)
 
 **Do not re-discover UCRT paths.** Full pin lives in multiple places on purpose:
 
