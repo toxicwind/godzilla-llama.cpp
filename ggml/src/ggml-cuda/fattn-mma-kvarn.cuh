@@ -44,6 +44,7 @@ struct ggml_cuda_fattn_kvarn_desc {
     // Decode-width paths keep rotated-domain K/V and rotate Q/output in the graph.
     int original_domain;
 };
+static_assert(sizeof(ggml_cuda_fattn_kvarn_desc) == 96, "ggml_cuda_fattn_kvarn_desc size mismatch");
 
 static __device__ __forceinline__ int64_t ggml_cuda_fattn_kvarn_read_cell(
         const ggml_cuda_fattn_kvarn_desc & desc,
@@ -65,10 +66,25 @@ static __device__ __forceinline__ int ggml_cuda_fattn_kvarn_stage_pos(
         int group,
         int pos,
         int assigned_slot = -1) {
+    if (group < 0 || pos < 0 || pos >= GGML_CUDA_FATTN_KVARN_DIM || desc.stage_groups <= 0) {
+#if defined(__CUDA_ARCH__)
+        __trap();
+#endif
+    }
+    if (assigned_slot < 0 && !desc.swa && group > 0 && desc.tail_groups <= 0) {
+#if defined(__CUDA_ARCH__)
+        __trap();
+#endif
+    }
     const int stage_base = desc.stream*GGML_CUDA_FATTN_KVARN_DIM*desc.stage_groups;
     const int stage_slot = assigned_slot >= 0 ? assigned_slot :
         (desc.swa ? group%desc.stage_groups :
             (group == 0 ? 0 : 1 + ((group - 1)%desc.tail_groups)));
+    if (stage_slot < 0 || stage_slot >= desc.stage_groups) {
+#if defined(__CUDA_ARCH__)
+        __trap();
+#endif
+    }
     return stage_base + stage_slot*GGML_CUDA_FATTN_KVARN_DIM + pos;
 }
 
@@ -311,6 +327,10 @@ static inline bool ggml_cuda_fattn_kvarn_view_supported(
         plan.k.stream_start != plan.v.stream_start ||
         plan.k.n_stream != plan.v.n_stream ||
         plan.k.swa != plan.v.swa) {
+        return false;
+    }
+    const int64_t required_indices = (int64_t) K->ne[1] * K->ne[3];
+    if (plan.k.indices->ne[0] < required_indices || plan.v.indices->ne[0] < required_indices) {
         return false;
     }
 
